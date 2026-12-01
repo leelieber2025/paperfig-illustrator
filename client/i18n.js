@@ -740,10 +740,10 @@
       "banner": "PaperFig {version}",
       "footer": "PaperFig {version} · RGB adjustments · preview stays at the top",
       "authorCredit": "\u003cspan class=\"author-name\"\u003eZhao Li (李钊)\u003c/span\u003e\u003cspan class=\"author-links\"\u003e\u003ca href=\"mailto:leelieber@gmail.com\" class=\"ext-link credit-link\" data-url=\"mailto:leelieber@gmail.com\" aria-label=\"Email Zhao Li\" title=\"Email Zhao Li\"\u003e\u003csvg class=\"credit-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"\u003e\u003cpath d=\"M3.5 5.5h17v13h-17zM4 6l8 6 8-6\"/\u003e\u003c/svg\u003e\u003c/a\u003e\u003ca href=\"https://zhaoli.dpdns.org/\" class=\"ext-link credit-link\" data-url=\"https://zhaoli.dpdns.org/\" aria-label=\"Website: zhaoli.dpdns.org\" title=\"Website: zhaoli.dpdns.org\"\u003e\u003csvg class=\"credit-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"\u003e\u003ccircle cx=\"12\" cy=\"12\" r=\"8.5\"/\u003e\u003cpath d=\"M3.8 12h16.4M12 3.5c2.2 2.3 3.3 5.1 3.3 8.5s-1.1 6.2-3.3 8.5c-2.2-2.3-3.3-5.1-3.3-8.5S9.8 5.8 12 3.5z\"/\u003e\u003c/svg\u003e\u003c/a\u003e\u003c/span\u003e",
-      "panelCompact": "收起",
-      "panelExpand": "展开",
-      "panelCompactTitle": "收起为细条（CEP 无法像属性面板那样停靠为图标；双击 Illustrator 面板标签可图标化）",
-      "panelExpandTitle": "展开完整面板",
+      "panelCompact": "Collapse",
+      "panelExpand": "Expand",
+      "panelCompactTitle": "Collapse to slim bar (CEP cannot dock as an icon like native panels; double-click the Illustrator panel tab to iconify)",
+      "panelExpandTitle": "Expand full panel",
       "langAria": "UI language",
       "previewAria": "Bitmap preview",
       "zoomAria": "Preview zoom",
@@ -1710,9 +1710,10 @@
       for (li = 0; li < locales.length; li++) {
         loc = locales[li];
         tpl = STRINGS[loc] && STRINGS[loc][key];
-        if (!tpl || tpl.indexOf('{') < 0 && msg !== tpl) {
-          if (tpl && msg === tpl) { return t(key); }
-          if (!tpl || tpl.indexOf('{') < 0) { continue; }
+        if (!tpl) { continue; }
+        if (tpl.indexOf('{') < 0) {
+          if (msg === tpl) { return t(key); }
+          continue;
         }
         packed = templateToRegex(tpl);
         m = msg.match(packed.re);

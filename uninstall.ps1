@@ -27,6 +27,12 @@ if (-not (Test-Path -LiteralPath $dest)) {
     '未安装 PaperFig。CEP 目录里没有 paperfig。' `
     'PaperFig is not installed. No paperfig folder in the CEP extensions directory.' `
     'Yellow'
+  $interactive = $true
+  try { if ([Console]::IsInputRedirected) { $interactive = $false } } catch {}
+  if ($interactive -and $Host.Name -eq 'ConsoleHost') {
+    Write-Host "Press Enter to close / 按回车关闭…" -ForegroundColor DarkGray
+    try { [void][Console]::ReadLine() } catch {}
+  }
   exit 0
 }
 

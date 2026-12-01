@@ -123,11 +123,17 @@
      legacy: old size:mtime record, not treated as unchanged.
      changed: sha256 differs, or the stored text is not a known stamp.
      missing: no stored stamp. */
-  function classify(filePath, stored) {
+  function classify(filePath, stored, useCache) {
     if (stored == null || stored === '') { return 'missing'; }
     var text = String(stored);
     if (text.indexOf('sha256:') === 0) {
-      return contentStamp(filePath, true) === text ? 'match' : 'changed';
+      if (!filePath) { return 'changed'; }
+      try {
+        return contentStamp(filePath, !useCache) === text ? 'match' : 'changed';
+      } catch (e) {
+        if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) { return 'changed'; }
+        throw e;
+      }
     }
     if (isLegacyStamp(text)) { return 'legacy'; }
     return 'changed';

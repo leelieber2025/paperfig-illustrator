@@ -43,7 +43,7 @@ body { overflow: hidden; }
   touch-action: none;
   user-select: none;
 }
-.checker { position: absolute; inset: 0; opacity: .18; background: repeating-conic-gradient(#777 0 25%, #333 0 50%) 50% / 16px 16px; pointer-events: none; }
+.checker { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: .18; background: repeating-conic-gradient(#777 0 25%, #333 0 50%) 50% / 16px 16px; pointer-events: none; }
 .preview-message {
   position: absolute; left: 16px; right: 16px; top: 50%; z-index: 1;
   transform: translateY(-50%);
@@ -167,8 +167,7 @@ select {
   outline: none;
   box-shadow: none;
 }
-select:focus,
-select:focus-visible {
+select:focus {
   border-color: var(--accent);
   outline: none;
   box-shadow: none;
@@ -681,7 +680,10 @@ html, body {
 /* First-run Fiji setup gate */
 .fiji-gate {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 1000;
   display: flex;
   align-items: flex-start;
@@ -764,7 +766,7 @@ html, body {
   text-decoration: none;
 }
 .author-credit .credit-link:hover,
-.author-credit .credit-link:focus-visible {
+.author-credit .credit-link:focus {
   color: #c5e0f8;
   background: rgba(158, 200, 240, 0.14);
   outline: none;
@@ -853,7 +855,6 @@ body.panel-collapsed .panel {
   max-height: none;
   overflow: visible;
 }
-body.panel-collapsed html,
 body.panel-collapsed {
   overflow: hidden;
   min-height: 0;
@@ -945,7 +946,10 @@ footer, .panel-footer, .footer-status { font-size: var(--font-footer); }
 /* Straighten-to-horizontal line overlay on preview */
 .straighten-overlay {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 6;
   pointer-events: none;
 }

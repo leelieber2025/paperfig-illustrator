@@ -14,7 +14,8 @@ const always = [
   'tests/record-io.js',
   'tests/advanced-tabs.js',
   'tests/label-scale.js',
-  'tests/fiji-launcher.js'
+  'tests/fiji-launcher.js',
+  'tests/audit-fixes.js'
 ];
 const optional = [
   ['tests/workflow.js', 'sharp'],

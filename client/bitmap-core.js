@@ -82,7 +82,7 @@
     }
     try {
       var h = read(0, Math.min(32, st.size)), meta = null, off, i, b, marker, length;
-      if (h.length >= 24 && h.slice(0, 8).toString('hex') === '89504e470d0a1a0a') {
+      if (h.length >= 26 && h.slice(0, 8).toString('hex') === '89504e470d0a1a0a') {
         meta = { width: h.readUInt32BE(16), height: h.readUInt32BE(20), bitsPerSample: h[24] || 8, colorKind: [0,4].indexOf(h[25])>=0?'GRAY':([2,6].indexOf(h[25])>=0?'RGB':'INDEXED') };
       } else if (h.length >= 2 && h[0] === 255 && h[1] === 216) {
         off = 2;
@@ -132,7 +132,7 @@
           valueOff = unit * n > 4 ? u32(entry, 8) : off + 2 + i * 12 + 8;
           b = read(valueOff, unit);
           value = type === 3 ? u16(b, 0) : (type === 4 ? u32(b, 0) : b[0]);
-          if(tag===258 && n>1) { var all=read(valueOff,unit*n); for(var bi=0;bi<n;bi++) { if(u16(all,bi*unit)!==value) { value=-1; break; } } }
+          if(tag===258 && n>1) { var all=read(valueOff,unit*n); for(var bi=0;bi<n;bi++) { var bv=type===3?u16(all,bi*unit):(type===4?u32(all,bi*unit):all[bi*unit]); if(bv!==value) { value=-1; break; } } }
           meta[{256:'width',257:'height',258:'bitsPerSample',277:'samplesPerPixel',262:'photometric',259:'compression',274:'orientation',338:'extraSamples'}[tag]] = value;
         }
         meta.hasMoreImages=u32(read(off+2+count*12,4),0)!==0;
@@ -344,7 +344,7 @@
       w = Math.max(1, w);
       h = Math.max(1, Math.round(w / aspect));
     }
-    return clampCropBox(left, top, w, h, iw, ih);
+    return fitAspectRect(left, top, w, h, aspect, iw, ih);
   }
 
   /* Like syncSizeWithAspect, but a square bound must not squash 4:3 / 16:9 into 1:1.

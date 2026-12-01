@@ -1,5 +1,28 @@
 # Changelog / 变更记录
 
+## 1.3.0
+
+- Host scripts no longer parse panel JSON with `eval`. Injected code is rejected, and control characters round-trip.
+- A full-range histogram no longer paints the top bin red. Right-click does not start a crop or inset. User actions stay ahead of background selection checks.
+- Crop boxes keep their aspect inside the image. A zero-size crop is rejected. Channel Low equal to High no longer writes NaN. DPI 0 is rejected. File-normalized geometry follows a 180° rotation and a horizontal flip.
+- PNG size reads the color-type byte. Mixed TIFF bits-per-sample is detected. TIFF byte order must be `II` or `MM`. Strip counts must cover every strip. A broken OME directory chain stops instead of reading past the file.
+- A missing source file counts as changed during calibration, instead of throwing. Names that are not real length units are rejected.
+- Fiji raw jobs use UTF-8, treat a missing series, Z, or T as 0, and always close the reader. Plane files are read without blocking the panel and must stay in the job folder. A timeout kills the Fiji process tree on Windows. Only `~/` expands as a home path.
+- Recipe files go through a unique temporary name and are retried when Windows says the file is busy. Output folders are created with any missing parents. Temp-folder checks ignore case on Windows and macOS.
+- CEP 9 and 10: styles no longer use `inset` or `:focus-visible`. The color picker opens from the keyboard. Scrolling inside an open menu does not close it. English collapse and expand labels are English.
+- Install copies nested files and still skips scratch folders. A leftover install backup is removed before the swap. Uninstall wrappers return the real exit code. If PaperFig is not installed, an interactive window waits for Enter.
+- The release zip omits tests and pack scripts, and marks `.sh` and `.command` executable. `read-raw.groovy` is removed.
+- 宿主脚本不再用 `eval` 解析面板 JSON。注入代码会被拒绝，控制字符可以往返。
+- 全范围直方图不再把最高一档画成红色。右键不会开始裁剪或插图框选。用户操作排在后台选区检查前面。
+- 裁剪框在图像内保持宽高比。宽或高为 0 的裁剪会被拒绝。通道低值等于高值时不再写出 NaN。DPI 为 0 会被拒绝。文件坐标会跟上 180° 旋转和水平翻转。
+- 读取 PNG 尺寸时包含颜色类型字节。能识别各通道位数不一致的 TIFF。TIFF 字节序必须是 `II` 或 `MM`。条带计数必须覆盖每一条。损坏的 OME 目录链会停止，不再读过文件末尾。
+- 标定时，源文件缺失记为已改变，不再直接抛错。不是真实长度单位的名称会被拒绝。
+- Fiji 原始数据任务使用 UTF-8。缺省的序列、Z、T 当作 0，并总会关闭读取器。平面文件异步读取，且必须留在任务目录里。超时会在 Windows 上结束整个 Fiji 进程树。只有 `~/` 会展开成用户主目录。
+- 配方文件先写到唯一的临时名。Windows 报告文件被占用时会重试。输出目录会连同缺失的上级目录一起创建。判断临时目录时，Windows 和 macOS 忽略大小写。
+- CEP 9 和 10：样式不再使用 `inset` 和 `:focus-visible`。颜色选择器可用键盘打开。在已打开的菜单里滚动不会关掉菜单。英文界面的收起和展开是英文。
+- 安装会复制子目录里的文件，同时仍跳过临时文件。替换前会清掉残留的安装备份。卸载包装脚本返回真实退出码。未安装时，交互窗口会等按回车。
+- 发布压缩包不含测试和打包脚本，并把 `.sh`、`.command` 标为可执行。已删除 `read-raw.groovy`。
+
 ## 1.2.9
 
 - Raw crop fix: after a cropped raw Apply, the scale bar uses the placed crop width, not the full raw width. Before, the bar was too short by crop width ÷ raw width.

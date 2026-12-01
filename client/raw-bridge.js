@@ -31,48 +31,84 @@
       } catch (ignore) {}
     }
 
+    function killProcTree(proc, force) {
+      if (!proc) { return; }
+      try {
+        if (typeof process !== 'undefined' && process.platform === 'win32' && proc.pid) {
+          cp.spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true });
+          return;
+        }
+      } catch (ignoreWin) {}
+      try { proc.kill(force ? 'SIGKILL' : 'SIGTERM'); } catch (ignoreKill) {}
+    }
+
+    function sameDirPath(a, b) {
+      var ra = path.resolve(String(a || ''));
+      var rb = path.resolve(String(b || ''));
+      try { ra = fs.realpathSync(ra); } catch (ignoreA) {}
+      try { rb = fs.realpathSync(rb); } catch (ignoreB) {}
+      if (typeof process !== 'undefined' && (process.platform === 'win32' || process.platform === 'darwin')) {
+        return ra.toLowerCase() === rb.toLowerCase();
+      }
+      return ra === rb;
+    }
+
     function start() {
       if (service && !service.dead) { return service; }
       if (service && service.dir) { cleanup(service.dir); }
       var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paperfig-engine-'));
-      var script = path.join(dir, 'engine.groovy');
-      var code = fs.readFileSync(path.join(extensionPath, 'scripts/raw-service.groovy'), 'utf8');
-      var marker = 'def processRequest =';
-      if (code.indexOf(marker) === -1) { throw new Error('raw-service.groovy: injection marker missing'); }
-      /* 0.8.1: pass the inbox via the PAPERFIG_INBOX environment variable
-       * instead of splicing a path literal into Groovy source (a GString
-       * would interpolate "$" in the temp path). */
-      fs.writeFileSync(script, code, 'utf8');
-      var exe = root.SciBitmapFiji.resolveExecutable(getFiji());
-      /* 1.2.9: Jaunch (fiji-*) launchers need plain --headless --run; legacy ImageJ-* keep --ij2. */
-      var args = root.SciBitmapFiji.launcherArgs ? root.SciBitmapFiji.launcherArgs(exe, 'script', script) : ['--ij2', '--headless', '--console', '--run', script];
-      var proc = cp.spawn(exe, args,
-        { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, { PAPERFIG_INBOX: dir }) });
-      service = { dir: dir, proc: proc, dead: false, log: '' };
-      var own = service;
-      function log(b) { own.log = (own.log + b.toString()).slice(-12000); }
-      proc.stdout.on('data', log);
-      proc.stderr.on('data', log);
-      proc.on('error', function (e) { own.dead = true; log(e.message); });
-      proc.on('close', function () { own.dead = true; });
-      return service;
+      try {
+        var script = path.join(dir, 'engine.groovy');
+        var code = fs.readFileSync(path.join(extensionPath, 'scripts/raw-service.groovy'), 'utf8');
+        var marker = 'def processRequest =';
+        if (code.indexOf(marker) === -1) { throw new Error('raw-service.groovy: injection marker missing'); }
+        /* 0.8.1: pass the inbox via the PAPERFIG_INBOX environment variable
+         * instead of splicing a path literal into Groovy source (a GString
+         * would interpolate "$" in the temp path). */
+        fs.writeFileSync(script, code, 'utf8');
+        var exe = root.SciBitmapFiji.resolveExecutable(getFiji());
+        /* 1.2.9: Jaunch (fiji-*) launchers need plain --headless --run; legacy ImageJ-* keep --ij2. */
+        var args = root.SciBitmapFiji.launcherArgs ? root.SciBitmapFiji.launcherArgs(exe, 'script', script) : ['--ij2', '--headless', '--console', '--run', script];
+        var proc = cp.spawn(exe, args,
+          { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, { PAPERFIG_INBOX: dir }) });
+        service = { dir: dir, proc: proc, dead: false, log: '' };
+        var own = service;
+        function log(b) { own.log = (own.log + b.toString()).slice(-12000); }
+        proc.stdout.on('data', log);
+        proc.stderr.on('data', log);
+        proc.on('error', function (e) { own.dead = true; log(e.message); });
+        proc.on('close', function () { own.dead = true; });
+        return service;
+      } catch (startErr) {
+        cleanup(dir);
+        throw startErr;
+      }
     }
 
     function stopping(own) {
       return own.dead || fs.existsSync(path.join(own.dir, 'stopping'));
     }
 
-    function decodePlane(file, d) {
-      var bytes = fs.readFileSync(file);
-      var n = d.width * d.height;
-      if (bytes.length !== n * d.bits / 8) { throw new Error('Raw plane length mismatch'); }
-      if (d.bits === 16) {
-        /* Engine guarantees little-endian; copy into an aligned buffer. */
-        var ab = new ArrayBuffer(bytes.length);
-        new Uint8Array(ab).set(bytes);
-        return new Uint16Array(ab);
-      }
-      return new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    function decodePlaneAsync(file, d) {
+      return new Promise(function (resolve, reject) {
+        fs.readFile(file, function (err, bytes) {
+          if (err) { reject(err); return; }
+          try {
+            var n = d.width * d.height;
+            if (bytes.length !== n * d.bits / 8) { throw new Error('Raw plane length mismatch'); }
+            if (d.bits === 16) {
+              /* Engine guarantees little-endian; copy into an aligned buffer. */
+              var ab = new ArrayBuffer(bytes.length);
+              new Uint8Array(ab).set(bytes);
+              resolve(new Uint16Array(ab));
+            } else {
+              resolve(new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)));
+            }
+          } catch (decodeErr) {
+            reject(decodeErr);
+          }
+        });
+      });
     }
 
     function submitOnce(req) {
@@ -83,8 +119,14 @@
       var requestPath = path.join(own.dir, id + '.request.json');
       var responsePath = path.join(own.dir, id + '.response.json');
       var job = Object.assign({}, req, { output: path.join(jobDir, 'metadata.json') });
-      fs.writeFileSync(requestPath + '.partial', JSON.stringify(job), 'utf8');
-      fs.renameSync(requestPath + '.partial', requestPath);
+      try {
+        fs.writeFileSync(requestPath + '.partial', JSON.stringify(job), 'utf8');
+        fs.renameSync(requestPath + '.partial', requestPath);
+      } catch (prepErr) {
+        try { fs.unlinkSync(requestPath + '.partial'); } catch (ignoreP) {}
+        cleanup(jobDir);
+        return Promise.reject(prepErr);
+      }
 
       return new Promise(function (resolve, reject) {
         var began = Date.now();
@@ -102,12 +144,16 @@
               if (!d.ok) { throw new Error(d.error); }
               if (!Array.isArray(d.files) || d.files.length > 8) { throw new Error('Invalid raw engine response'); }
               if (!(d.width > 0 && d.height > 0 && (d.bits === 8 || d.bits === 16))) { throw new Error('Invalid raw engine geometry'); }
-              d.planes = d.files.map(function (f) {
-                if (path.dirname(path.resolve(f)) !== path.resolve(jobDir)) { throw new Error('Unexpected plane path'); }
-                return decodePlane(f, d);
-              });
-              delete d.files;
-              return finish(null, S.prepare(d));
+              for (var fi = 0; fi < d.files.length; fi += 1) {
+                if (!sameDirPath(path.dirname(path.resolve(d.files[fi])), jobDir)) { throw new Error('Unexpected plane path'); }
+              }
+              return Promise.all(d.files.map(function (f) { return decodePlaneAsync(f, d); }))
+                .then(function (planes) {
+                  d.planes = planes;
+                  delete d.files;
+                  finish(null, S.prepare(d));
+                })
+                .catch(function (decodeErr) { finish(decodeErr); });
             }
             /* Request never consumed and service went away (idle exit race): retry on a fresh service. */
             if (stopping(own) && fs.existsSync(requestPath)) {
@@ -116,7 +162,9 @@
             }
             if (own.dead) { throw new Error('Fiji service exited: ' + own.log); }
             if (Date.now() - began > JOB_TIMEOUT_MS) {
-              own.proc.kill(); own.dead = true;
+              try { fs.unlinkSync(requestPath); } catch (ignoreReq) {}
+              own.dead = true;
+              killProcTree(own.proc, true);
               throw new Error('Fiji service timed out after ' + (JOB_TIMEOUT_MS / 1000) + ' seconds');
             }
             setTimeout(poll, 150);
@@ -166,14 +214,20 @@
       return result;
     }
 
-    function stop() {
+    function stop(immediate) {
       if (!service) { return; }
       var own = service;
       if (!own.dead) {
         try { fs.writeFileSync(path.join(own.dir, 'shutdown'), '1'); } catch (ignore) {}
       }
+      own.dead = true;
+      if (immediate) {
+        killProcTree(own.proc, true);
+        cleanup(own.dir);
+        return;
+      }
       setTimeout(function () {
-        if (!own.dead) { try { own.proc.kill(); } catch (ignore) {} }
+        killProcTree(own.proc, true);
         setTimeout(function () { cleanup(own.dir); }, 500);
       }, 2000);
     }

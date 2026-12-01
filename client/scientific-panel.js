@@ -6,7 +6,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
  var KEY='sci_raw_bindings_v1',CAL='sci_calibrations_v1',LAST_CAL='sci_calibration_last_v1',GLOBAL_SCALE='sci_scale_global_v1',SCALE_PRESET_SCHEMA='sci-scale-preset',pickKey='',calUiKey='';
  function t(key,vars){try{if(root.PaperFigI18n&&typeof root.PaperFigI18n.t==='function')return root.PaperFigI18n.t(key,vars);}catch(ignore){}return key;}
  function map(key){try{return JSON.parse(localStorage.getItem(key)||'{}');}catch(e){return {};}}
- function store(key,v){localStorage.setItem(key,JSON.stringify(v));}
+ function store(key,v){try{localStorage.setItem(key,JSON.stringify(v));}catch(ignoreQuota){}}
  function cloneCal(rec){try{return JSON.parse(JSON.stringify(rec));}catch(e){return rec;}}
  function lookupCalibration(item){
   var k=item&&item.objectKey?item.objectKey:key(),m=map(CAL),rec,p,side,i,keys;
@@ -101,7 +101,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   updateCalibrationStatus();
  }
  function canvas(im){var c=document.createElement('canvas');c.width=im.width;c.height=im.height;var x=c.getContext('2d'),d=x.createImageData(im.width,im.height);d.data.set(im.data);x.putImageData(d,0,0);return c;}
- function record(d,r,raw,st,out,item,p,crop){return {schema:'sci-raw-display',version:1,software:'PaperFig for Illustrator '+((root.PaperFigI18n&&root.PaperFigI18n.getVersion&&root.PaperFigI18n.getVersion())||'1.2.9'),role:'display-derivative',createdAt:new Date().toISOString(),source:raw,sourceStamp:st,output:out,objectKey:item.objectKey,plane:p,width:d.width,height:d.height,bits:d.bits,channelNames:d.names,physicalMicrometers:d.physical,recipe:S.clone(r),crop:crop,compositeClipping:r.outputClipping||null,statistics:S.statistics(d,r),statisticsRegion:'entire selected source plane, before crop',calibration:lookupCalibration(item)||null,nonlinear:{gamma:r.gamma,formula:'pow(clip((I-low)/(high-low),0,1),1/gamma)',clahe:false,spatialFilters:false},status:'prepared'};}
+ function record(d,r,raw,st,out,item,p,crop){return {schema:'sci-raw-display',version:1,software:'PaperFig for Illustrator '+((root.PaperFigI18n&&root.PaperFigI18n.getVersion&&root.PaperFigI18n.getVersion())||'1.3.0'),role:'display-derivative',createdAt:new Date().toISOString(),source:raw,sourceStamp:st,output:out,objectKey:item.objectKey,plane:p,width:d.width,height:d.height,bits:d.bits,channelNames:d.names,physicalMicrometers:d.physical,recipe:S.clone(r),crop:crop,compositeClipping:r.outputClipping||null,statistics:S.statistics(d,r),statisticsRegion:'entire selected source plane, before crop',calibration:lookupCalibration(item)||null,nonlinear:{gamma:r.gamma,formula:'pow(clip((I-low)/(high-low),0,1),1/gamma)',clahe:false,spatialFilters:false},status:'prepared'};}
  function writeRecord(out,rec){var dest=out+'.json';if(root.PaperFigOutput&&root.PaperFigOutput.writeJsonAtomic){root.PaperFigOutput.writeJsonAtomic(dest,rec);return;}var partial=dest+'.partial';fs.writeFileSync(partial,JSON.stringify(rec,null,2),'utf8');fs.renameSync(partial,dest);}
  var RECORD_RECOVERY='paperfig_raw_record_recovery_v1';
  function recoveryList(){try{var raw=localStorage.getItem(RECORD_RECOVERY);var list=raw?JSON.parse(raw):[];return Array.isArray(list)?list:[];}catch(e){return [];}}
@@ -151,6 +151,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
      rec.status='applied';
      try{writeRecord(out,rec);clearRecordRecovery(out);}catch(writeErr){rememberRecordRecovery(out,rec,'image-replaced');warnings.push(writeErr.message);}
      try{saveBinding(result.info,row.source,row.stamp,review.plane,review.recipe);}catch(bindingErr){warnings.push(bindingErr.message);}
+     try{migrateCalibration(row.item.objectKey,result.info.objectKey);}catch(ignoreCalMig){}
      row.label.textContent=t('rawBatchDone',{name:path.basename(row.source)})+(warnings.length?' · '+warnings.join('; '):'');
      if(warnings.length)a.notice(t('imageReplacedRecordFailed',{msg:warnings.join('; ')}),'error');
      row.valid=false;
@@ -166,7 +167,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
      report.results.push({source:row.source,output:out,status:stop?'cancelled':'failed',error:e.message});
      if(rec){rec.status='not-applied';try{writeRecord(out,rec);}catch(ignore){}}
     });
-   }).then(function(){fs.writeFileSync(reportPath,JSON.stringify(report,null,2));});
+   }).then(function(){try{if(root.PaperFigOutput&&root.PaperFigOutput.writeJsonAtomic){root.PaperFigOutput.writeJsonAtomic(reportPath,report);}else{fs.writeFileSync(reportPath,JSON.stringify(report,null,2));}}catch(ignoreRep){}});
   });
   batchPromise=chain.then(function(){(a.appliedStatus||a.notice)(t('rawBatchFinished',{done:report.results.filter(function(r){return r.status==='applied';}).length,total:selected.length,path:reportPath}));}).catch(error).then(function(){return a.host('releaseBitmapBatch('+JSON.stringify(review.token)+')').catch(error).then(function(){batch=null;dataset=null;owner='';a.setBusy(false);updateBusy();return a.refresh();});});
   return batchPromise;
@@ -195,7 +196,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   }
   restoreCalibrationUi(rec,k);
   renderScalePresetBanner(rec);
-  if(rec){if(rec.source&&root.PaperFigFileStamp.classify(rec.source,rec.sourceStamp)==='legacy'){msg=t('sourceNeedsConfirm');}else{msg=t('calibratedStatus',{method:rec.method,um:rec.umPerPixelX});}}
+  if(rec){if(rec.source&&root.PaperFigFileStamp.isLegacyStamp(rec.sourceStamp)){msg=t('sourceNeedsConfirm');}else{msg=t('calibratedStatus',{method:rec.method,um:rec.umPerPixelX});}}
   else if(phys){
     x=dataset.physical.x;y=dataset.physical.y;
     msg=t('metaHasSpatial',{x:x,yPart:(y!=null&&y!==''?' · Y '+y+' µm/px':'')});
@@ -235,7 +236,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   saveCalibrationRecord(cal,item&&item.objectKey);
   return cal;
  }
- function scaleBar(){if(a.busy())return;var cal=lookupCalibration(a.info()),spec,expectedItem=a.info();try{if(!cal)throw new Error(t('errSaveCalFirst'));var kept=keepCalibrationAfterCrop(cal,expectedItem);if(kept==='legacy'){if(!confirmCalReuse(t('confirmSourceStamp'))){a.notice(t('sourceNeedsConfirm'));return;}a.setBusy(true);return root.PaperFigFileStamp.contentStampAsync(cal.source,function(info){$('scaleStatus').textContent=t('progressRead',{pct:info.pct});}).then(function(upgraded){cal.sourceStamp=upgraded;saveCalibrationRecord(cal,expectedItem.objectKey);a.setBusy(false);return scaleBar();}).catch(function(err){a.setBusy(false);error(err);});}if(kept===false){a.notice(t('calReuseCancelled'));return;}if(!kept)throw new Error(t('errCalSourceChanged'));cal=kept;var width=Number(a.displayWidth(cal,infoBinding(expectedItem)));/* 1.2.9: displayWidth knows the placed crop; full-source width made raw crop bars too short. */if(!(width>0))width=scaleFieldPixels(cal);if(!(width>0))throw new Error(t('errDisplayWidth'));var len=Number($('scaleLength').value),unit=$('scaleBarUnit').value;spec={calibration:cal,displayPixelsX:width,length:len,unit:unit,fraction:S.scaleFraction(cal,len,unit,width),label:len+' '+(unit==='um'?'µm':unit),position:$('scalePosition').value,lineWidth:Number($('scaleLine').value),fontSize:Number($('scaleFont').value),margin:Number($('scaleMargin').value),color:$('scaleColor').value,includeText:(!$('scaleIncludeText')||$('scaleIncludeText').checked)};}catch(e){error(e);return;}a.setBusy(true);return a.capture().then(function(lock){if(a.count()!==1)throw new Error(t('errSelectOneScale'));if(lock.objectKey!==expectedItem.objectKey)throw new Error(t('errSelectionChanged'));return a.host('sciBitmapScaleBar('+JSON.stringify(JSON.stringify(lock))+','+JSON.stringify(JSON.stringify(spec))+')');}).then(function(){a.notice(t('scaleBarDone'));}).catch(error).then(function(){a.setBusy(false);});}
+ function scaleBar(){if(a.busy())return;var cal=lookupCalibration(a.info()),spec,expectedItem=a.info();try{if(!cal)throw new Error(t('errSaveCalFirst'));var kept=keepCalibrationAfterCrop(cal,expectedItem);if(kept==='legacy'){if(!confirmCalReuse(t('confirmSourceStamp'))){a.notice(t('sourceNeedsConfirm'));return;}a.setBusy(true);updateBusy();return root.PaperFigFileStamp.contentStampAsync(cal.source,function(info){$('scaleStatus').textContent=t('progressRead',{pct:info.pct});}).then(function(upgraded){cal.sourceStamp=upgraded;saveCalibrationRecord(cal,expectedItem.objectKey);a.setBusy(false);updateBusy();return scaleBar();}).catch(function(err){a.setBusy(false);updateBusy();error(err);});}if(kept===false){a.notice(t('calReuseCancelled'));return;}if(!kept)throw new Error(t('errCalSourceChanged'));cal=kept;var width=Number(a.displayWidth(cal,infoBinding(expectedItem)));/* 1.2.9: displayWidth knows the placed crop; full-source width made raw crop bars too short. */if(!(width>0))width=scaleFieldPixels(cal);if(!(width>0))throw new Error(t('errDisplayWidth'));var len=Number($('scaleLength').value),unit=$('scaleBarUnit').value;var includeText=(!$('scaleIncludeText')||$('scaleIncludeText').checked);var lw=Number($('scaleLine').value),fsz=Number($('scaleFont').value),mg=Number($('scaleMargin').value),col=String($('scaleColor').value||'').trim();if(!(lw>0&&lw<=20))throw new Error('Scale bar line width must be 0.1–20 pt');if(includeText&&!(fsz>=4&&fsz<=72))throw new Error('Scale bar font size must be 4–72 pt');if(!(mg>=0&&mg<=200))throw new Error('Scale bar margin must be 0–200 pt');if(!/^#[0-9a-f]{6}$/i.test(col))throw new Error('Invalid scale bar color');spec={calibration:cal,displayPixelsX:width,length:len,unit:unit,fraction:S.scaleFraction(cal,len,unit,width),label:len+' '+(unit==='um'?'µm':unit),position:$('scalePosition').value,lineWidth:lw,fontSize:includeText?fsz:9,margin:mg,color:col,includeText:includeText};}catch(e){error(e);return;}a.setBusy(true);updateBusy();return a.capture().then(function(lock){if(a.count()!==1)throw new Error(t('errSelectOneScale'));if(lock.objectKey!==expectedItem.objectKey)throw new Error(t('errSelectionChanged'));return a.host('sciBitmapScaleBar('+JSON.stringify(JSON.stringify(lock))+','+JSON.stringify(JSON.stringify(spec))+')');}).then(function(){a.notice(t('scaleBarDone'));}).catch(error).then(function(){a.setBusy(false);updateBusy();});}
  var FIGURE_LABEL_PREFS = 'paperfig_figure_label_prefs_v1', FIGURE_LABEL_PRESETS = 'paperfig_figure_label_presets_v1';
  var figureFontsLoaded = false, figureFontsLoading = false, pendingFigureFont = 'Arial', pendingStainFont = 'Arial';
  function figureFontName(value){var name=String(value||'').replace(/^\s+|\s+$/g,'');if(!name||name==='自动字体'||name==='Automatic')return 'Arial';return name;}
@@ -544,6 +545,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   if(!file)return;
   if(typeof file==='string'){
    try{
+    if(fs.statSync(file).size>1048576){error(new Error(t('errRangeJsonBig')));return;}
     var raw=fs.readFileSync(file,'utf8');
     var base=sanitizeScalePresetName(path.basename(file,'.json'))||'Loaded';
     var rec=parseScalePreset(raw,base);
@@ -581,7 +583,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
  var SCALE_INCLUDE_TEXT='sci_scale_include_text';function syncScaleTextUi(){var el=$('scaleIncludeText'),font=$('scaleFont'),on=true;if(el){on=!!el.checked;try{localStorage.setItem(SCALE_INCLUDE_TEXT,on?'1':'0');}catch(ignore){}}if(font){font.disabled=!on;if(font.parentElement)font.parentElement.classList.toggle('dimmed',!on);}}
  function init(){
   $('rawBrowse').addEventListener('click',function(){$('rawFile').click();});$('rawFile').addEventListener('change',function(){var f=this.files&&this.files[0];if(f)$('rawSource').value=f.path||f.name;this.value='';});$('rawLoad').addEventListener('click',loadClick);
-  $('rawExit').addEventListener('click',function(){var m=map(KEY);m[key()]={disabled:true,displayPath:a.info().sourcePath};store(KEY,m);dataset=null;owner='';rows=[];$('rawChannels').textContent='';a.refresh();});$('rawSolo').addEventListener('change',schedule);$('rawGamma').addEventListener('change',schedule);
+  $('rawExit').addEventListener('click',function(){var curInfo=a.info();if(curInfo&&key()){var m=map(KEY);m[key()]={disabled:true,displayPath:curInfo.sourcePath};store(KEY,m);}dataset=null;owner='';rows=[];$('rawChannels').textContent='';a.refresh();});$('rawSolo').addEventListener('change',schedule);$('rawGamma').addEventListener('change',schedule);
   $('rawLock').addEventListener('click',lock);$('rawUnlock').addEventListener('click',function(){locked=null;store('sci_raw_group_lock',null);$('rawLockStatus').textContent=t('rawUnlocked');updateBusy();});
   $('rawExport').addEventListener('click',function(){try{var value=locked||{schema:'sci-raw-ranges',version:1,recipe:current()},out=a.exportPath('raw-ranges');fs.writeFileSync(out,JSON.stringify(value,null,2));a.notice(t('rawRangesExported',{path:out}));}catch(e){error(e);}});
   $('rawImport').addEventListener('click',function(){$('rawRangesFile').click();});$('rawRangesFile').addEventListener('change',function(){var f=this.files&&this.files[0];this.value='';if(!f)return;if(f.size>1048576){error(new Error(t('errRangeJsonBig')));return;}var reader=new FileReader();reader.onload=function(){try{if(!active())throw new Error(t('errLoadBeforeImport'));var value=JSON.parse(reader.result);if(value.schema!=='sci-raw-ranges'||value.version!==1||!value.recipe||typeof value.recipe.signature!=='string')throw new Error(t('errInvalidRangeFile'));value.recipe=S.recipe(dataset,value.recipe);locked=value;renderRows(value.recipe);$('rawLockStatus').textContent=t('importedLocked');store('sci_raw_group_lock',locked);renderPanel();}catch(e){error(e);}};reader.onerror=function(){error(new Error(t('errCannotReadRanges')));};reader.readAsText(f);});
@@ -596,7 +598,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   if($('figureLabelPresetDelete'))$('figureLabelPresetDelete').addEventListener('click',deleteFigureLabelPreset);
   try{applyFigureLabelUi(JSON.parse(localStorage.getItem(FIGURE_LABEL_PREFS)||'null'));}catch(ignoreLabelPrefs){}
   if($('figureLabelPresetSelect'))renderFigureLabelPresets();
-  root.addEventListener('beforeunload',function(){bridge.stop();});
+  root.addEventListener('beforeunload',function(){bridge.stop(true);});
   try{var saved=JSON.parse(localStorage.getItem('sci_raw_group_lock')||'null');if(saved&&saved.schema==='sci-raw-ranges'&&saved.version===1){locked=saved;$('rawLockStatus').textContent=t('lockedRestored');}}catch(ignore){}
   try{if($('rawStatus'))$('rawStatus').textContent=t('rawStatusEmpty');if($('scaleStatus'))$('scaleStatus').textContent=t('scaleStatusDefault');if(!locked&&$('rawLockStatus'))$('rawLockStatus').textContent=t('rawLockUnlocked');}catch(ignore){}
   try{recoverPendingRecords();}catch(ignore){}

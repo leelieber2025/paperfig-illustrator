@@ -4,12 +4,19 @@
   var openMenu = null;
   var openSelect = null;
 
-  function closeMenu() {
+  function closeMenu(restoreFocus) {
+    var prevSelect = openSelect;
     if (openMenu && openMenu.parentNode) {
       openMenu.parentNode.removeChild(openMenu);
     }
+    if (prevSelect) {
+      try { prevSelect.setAttribute('aria-expanded', 'false'); } catch (ignoreAria) {}
+    }
     openMenu = null;
     openSelect = null;
+    if (restoreFocus && prevSelect && prevSelect.focus) {
+      try { prevSelect.focus(); } catch (ignoreFocus) {}
+    }
   }
 
   function fireChange(select) {
@@ -37,9 +44,10 @@
     menu.style.maxWidth = Math.max(width, 240) + 'px';
     menu.style.maxHeight = Math.round(maxH) + 'px';
     document.body.appendChild(menu);
+    var actualW = menu.offsetWidth || width;
     top = openUp ? Math.max(pad, rect.top - (menu.offsetHeight || maxH) - 2) : rect.bottom + 2;
-    if (left + width > window.innerWidth - pad) {
-      left = Math.max(pad, window.innerWidth - width - pad);
+    if (left + actualW > window.innerWidth - pad) {
+      left = Math.max(pad, window.innerWidth - actualW - pad);
     }
     if (left < pad) { left = pad; }
     menu.style.left = Math.round(left) + 'px';
@@ -64,9 +72,11 @@
       if (opt.disabled) {
         row.disabled = true;
       } else {
-        row.addEventListener('mousedown', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
+        var choose = function (e) {
+          if (e) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
           var chosen = select.options[i];
           var val = '';
           if (chosen) {
@@ -84,7 +94,14 @@
             }
           }
           fireChange(select);
-          closeMenu();
+          closeMenu(true);
+        };
+        row.addEventListener('mousedown', function (e) {
+          if (e.button !== 0) { return; }
+          choose(e);
+        });
+        row.addEventListener('click', function (e) {
+          if (e.detail === 0) { choose(e); }
         });
       }
       menu.appendChild(row);
@@ -92,6 +109,7 @@
     placeMenu(menu, select);
     openMenu = menu;
     openSelect = select;
+    try { select.setAttribute('aria-expanded', 'true'); } catch (ignoreAria2) {}
   }
 
   document.addEventListener('mousedown', function (e) {
@@ -99,6 +117,7 @@
     if (openMenu && t && !openMenu.contains(t) && t !== openSelect) {
       closeMenu();
     }
+    if (e.button !== 0) { return; }
     if (!t || t.tagName !== 'SELECT' || t.disabled || t.multiple) { return; }
     /* Intercept native popup; show dark custom list instead. */
     e.preventDefault();
@@ -111,11 +130,18 @@
   }, true);
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' || e.keyCode === 27) { closeMenu(); }
+    if ((e.key === 'Escape' || e.keyCode === 27) && openMenu) {
+      e.preventDefault();
+      closeMenu(true);
+    }
   }, true);
 
-  window.addEventListener('resize', closeMenu);
-  window.addEventListener('blur', closeMenu);
-  document.addEventListener('scroll', closeMenu, true);
-  document.addEventListener('paperfig-tab', closeMenu);
+  window.addEventListener('resize', function () { closeMenu(false); });
+  window.addEventListener('blur', function () { closeMenu(false); });
+  document.addEventListener('scroll', function (e) {
+    if (!openMenu) { return; }
+    if (e && e.target && openMenu.contains(e.target)) { return; }
+    closeMenu(false);
+  }, true);
+  document.addEventListener('paperfig-tab', function () { closeMenu(false); });
 })();

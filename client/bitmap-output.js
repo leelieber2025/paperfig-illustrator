@@ -38,7 +38,7 @@
     } catch (ignore) {
       base = path.join(os.homedir(), 'paperfig-out');
     }
-    if (!fs.existsSync(base)) { fs.mkdirSync(base); }
+    if (!fs.existsSync(base)) { fs.mkdirSync(base, { recursive: true }); }
     return base;
   }
 
@@ -59,7 +59,14 @@
   }
 
   function isUnder(child, parent, sep) {
-    return child === parent || child.indexOf(parent.charAt(parent.length - 1) === sep ? parent : parent + sep) === 0;
+    var c = String(child || '');
+    var p = String(parent || '');
+    var plat = (typeof process !== 'undefined' && process.platform) ? process.platform : '';
+    if (plat === 'win32' || plat === 'darwin') {
+      c = c.toLowerCase();
+      p = p.toLowerCase();
+    }
+    return c === p || c.indexOf(p.charAt(p.length - 1) === sep ? p : p + sep) === 0;
   }
 
   function durableOutputPath(sourcePath, ext) {
@@ -72,7 +79,6 @@
     var resolved = path.resolve(dir);
     var realTemp = realPathLoose(temp);
     var realDir = realPathLoose(resolved);
-    var fallback = durableFallbackDir();
     var isEphemeral = isUnder(resolved, temp, path.sep) || isUnder(realDir, realTemp, path.sep) ||
       isUnder(realDir, temp, path.sep) || isUnder(resolved, realTemp, path.sep);
     var useFallback = isEphemeral || isSlowRelinkDir(resolved) || isSlowRelinkDir(realDir);
@@ -80,7 +86,7 @@
       try { fs.accessSync(dir, fs.constants ? fs.constants.W_OK : 2); }
       catch (ignore) { useFallback = true; }
     }
-    if (useFallback) { dir = fallback; }
+    if (useFallback) { dir = durableFallbackDir(); }
     return path.join(dir, base + '_sci_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + ext);
   }
 
@@ -88,15 +94,30 @@
   function writeJsonAtomic(filePath, value) {
     var fs = req('fs');
     var text = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-    var partial = filePath + '.partial';
+    var pid = (typeof process !== 'undefined' && process.pid) ? process.pid : 0;
+    var partial = filePath + '.' + pid + '.' + Date.now() + '.' + Math.random().toString(36).slice(2, 7) + '.partial';
     var fd = fs.openSync(partial, 'w');
     try {
       fs.writeSync(fd, text, 0, 'utf8');
       if (typeof fs.fsyncSync === 'function') { fs.fsyncSync(fd); }
-    } finally {
-      fs.closeSync(fd);
+    } catch (writeErr) {
+      try { fs.closeSync(fd); } catch (ignoreC) {}
+      try { fs.unlinkSync(partial); } catch (ignoreU) {}
+      throw writeErr;
     }
-    fs.renameSync(partial, filePath);
+    fs.closeSync(fd);
+    var lastErr = null;
+    for (var attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        fs.renameSync(partial, filePath);
+        return;
+      } catch (renameErr) {
+        lastErr = renameErr;
+        if (!(renameErr && (renameErr.code === 'EPERM' || renameErr.code === 'EBUSY'))) { break; }
+      }
+    }
+    try { fs.unlinkSync(partial); } catch (ignoreU2) {}
+    throw lastErr;
   }
 
   var api = {

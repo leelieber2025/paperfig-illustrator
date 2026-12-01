@@ -127,15 +127,25 @@
     input.setAttribute('data-pf-hex', hex);
   }
 
-  function closePicker(commit) {
+  var openInitialHex = null;
+
+  function closePicker(commit, revert) {
     dragMode = null;
     if (openPopup && openPopup.parentNode) { openPopup.parentNode.removeChild(openPopup); }
-    if (commit && openInput) {
-      fire(openInput, 'change');
-      syncSwatch(openInput);
+    if (openInput) {
+      if (revert && openInitialHex && hexNormalize(openInput.value) !== openInitialHex) {
+        openInput.value = openInitialHex;
+        syncSwatch(openInput);
+        fire(openInput, 'input');
+        fire(openInput, 'change');
+      } else if (commit) {
+        fire(openInput, 'change');
+        syncSwatch(openInput);
+      }
     }
     openPopup = null;
     openInput = null;
+    openInitialHex = null;
   }
 
   function paintSv(canvas, hue) {
@@ -181,7 +191,8 @@
     closePicker(false);
     if (!input || input.disabled) { return; }
     openInput = input;
-    var rgb0 = hexToRgb(input.value);
+    openInitialHex = hexNormalize(input.value) || '#000000';
+    var rgb0 = hexToRgb(openInitialHex);
     state = rgbToHsv(rgb0.r, rgb0.g, rgb0.b);
 
     var popup = document.createElement('div');
@@ -213,13 +224,21 @@
       var labelKey = 'colorPreset' + p.id.charAt(0).toUpperCase() + p.id.slice(1);
       btn.title = t(labelKey);
       btn.setAttribute('aria-label', t(labelKey));
+      var pickedViaMouse = false;
       function pickPreset(e) {
         if (e) { e.preventDefault(); e.stopPropagation(); }
         applyHex(p.hex);
       }
-      /* mousedown for immediate feedback; click covers keyboard / CEP activation */
-      btn.addEventListener('mousedown', pickPreset);
-      btn.addEventListener('click', pickPreset);
+      /* mousedown for immediate feedback; click covers keyboard activation without double-firing */
+      btn.addEventListener('mousedown', function (e) {
+        if (e.button !== 0) { return; }
+        pickedViaMouse = true;
+        pickPreset(e);
+      });
+      btn.addEventListener('click', function (e) {
+        if (pickedViaMouse) { pickedViaMouse = false; e.preventDefault(); e.stopPropagation(); return; }
+        pickPreset(e);
+      });
       presetRow.appendChild(btn);
       presetBtns.push(btn);
     });
@@ -436,15 +455,23 @@
     }
   }, true);
 
-  /* Block native color UI on click/focus without toggling the in-panel picker. */
+  /* Block native color UI on click/focus; allow keyboard activation (detail === 0) to open custom picker. */
   document.addEventListener('click', function (e) {
     if (!isColorInput(e.target)) { return; }
     e.preventDefault();
     e.stopPropagation();
+    if (e.detail === 0) {
+      if (openInput === e.target && openPopup) { closePicker(true); }
+      else { openFor(e.target); }
+    }
   }, true);
 
   document.addEventListener('keydown', function (e) {
-    if ((e.key === 'Escape' || e.keyCode === 27) && openPopup) { closePicker(true); }
+    if ((e.key === 'Escape' || e.keyCode === 27) && openPopup) {
+      var prev = openInput;
+      closePicker(false, true);
+      if (prev && prev.focus) { try { prev.focus(); } catch (ignoreF) {} }
+    }
   }, true);
 
   window.addEventListener('resize', function () {

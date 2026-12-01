@@ -18,6 +18,10 @@ if [[ ! -d "${DEST}" ]]; then
   zh_en \
     '未安装 PaperFig。CEP 目录里没有 paperfig。' \
     'PaperFig is not installed. No paperfig folder in the CEP extensions directory.'
+  if [[ -t 0 ]]; then
+    echo "Press Enter to close / 按回车关闭…"
+    read -r _ || true
+  fi
   exit 0
 fi
 

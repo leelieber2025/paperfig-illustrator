@@ -17,21 +17,52 @@
  *   the bitmap item itself without dissolving the parent group.
  */
 
-var SCI_BITMAP_HOST_VERSION = "1.2.9";
+var SCI_BITMAP_HOST_VERSION = "1.3.0";
 if (typeof sciBitmapIdentityRegistry === "undefined") {
     var sciBitmapIdentityRegistry = { docs: [], items: [], epoch: String(new Date().getTime()) };
 }
 
 function sciBitmapSessionId(list, object, prefix) {
-    var i;
-    for (i = 0; i < list.length; i++) { if (list[i] === object) { return prefix + i; } }
+    var i, entry;
+    for (i = list.length - 1; i >= 0; i--) {
+        entry = list[i];
+        try {
+            if (entry === object) { return prefix + i; }
+            /* Touch a cheap property to detect dead DOM references and avoid leaks */
+            if (entry && typeof entry.typename === "undefined" && typeof entry.name === "undefined") {
+                list[i] = null;
+            }
+        } catch (deadErr) {
+            list[i] = null;
+        }
+    }
     list.push(object);
     return prefix + (list.length - 1);
 }
 
 function sciBitmapEscapeString(value) {
-    return String(value).replace(/\\/g, "\\\\").replace(/\"/g, "\\\"")
-        .replace(/\r/g, "\\r").replace(/\n/g, "\\n").replace(/\t/g, "\\t");
+    var s = String(value);
+    var out = "";
+    var i, code, ch, hex;
+    for (i = 0; i < s.length; i += 1) {
+        ch = s.charAt(i);
+        code = s.charCodeAt(i);
+        if (ch === "\\") { out += "\\\\"; }
+        else if (ch === "\"") { out += "\\\""; }
+        else if (code === 8) { out += "\\b"; }
+        else if (code === 12) { out += "\\f"; }
+        else if (code === 10) { out += "\\n"; }
+        else if (code === 13) { out += "\\r"; }
+        else if (code === 9) { out += "\\t"; }
+        else if (code < 32 || code === 0x2028 || code === 0x2029) {
+            hex = code.toString(16);
+            while (hex.length < 4) { hex = "0" + hex; }
+            out += "\\u" + hex;
+        } else {
+            out += ch;
+        }
+    }
+    return out;
 }
 
 function sciBitmapJSON(value) {
@@ -51,7 +82,7 @@ function sciBitmapJSON(value) {
     if (kind === "object") {
         parts = [];
         for (key in value) {
-            if (value.hasOwnProperty(key) && typeof value[key] !== "undefined") {
+            if (Object.prototype.hasOwnProperty.call(value, key) && typeof value[key] !== "undefined") {
                 parts.push("\"" + sciBitmapEscapeString(key) + "\":" + sciBitmapJSON(value[key]));
             }
         }
@@ -147,7 +178,6 @@ function sciBitmapDocIdentity() {
 function sciBitmapItemUuid(item) {
     var u = "";
     try { if (item.uuid != null) { u = String(item.uuid); } } catch (ignore) {}
-    try { if (!u && item.uuid != null) { u = String(item.uuid); } } catch (ignore2) {}
     return u;
 }
 
@@ -235,7 +265,24 @@ function sciBitmapProbeFilePixels(filePath) {
         u32 = le ? le32 : be32;
         if (u16(2) !== 42) { return null; }
         off = u32(4);
-        if (off + 2 > bytes.length) { return null; }
+        /* ImageJ/Fiji/Bio-Formats often write the TIFF IFD at the end of the file (> 64 KB). */
+        if (off + 2 > bytes.length) {
+            try {
+                f = new File(filePath);
+                f.encoding = "BINARY";
+                if (f.open("r")) {
+                    if (off + 2 <= f.length && f.seek(off, 0)) {
+                        bytes = f.read(Math.min(65536, f.length - off));
+                        off = 0;
+                    }
+                    f.close();
+                }
+            } catch (eSeek) {
+                try { f.close(); } catch (ignoreClose2) {}
+                return null;
+            }
+        }
+        if (!bytes || off + 2 > bytes.length) { return null; }
         count = u16(off);
         w = 0; h = 0;
         for (i = 0; i < count; i += 1) {
@@ -410,8 +457,11 @@ function sciBitmapTempDir() {
     }
 }
 
+var sciBitmapTempSeq = 0;
 function sciBitmapTempPngPath() {
-    return sciBitmapTempDir() + "/paperfig-" + (new Date().getTime()) + ".png";
+    sciBitmapTempSeq += 1;
+    var base = String(sciBitmapTempDir()).replace(/[\\\/]+$/, "");
+    return base + "/paperfig-" + (new Date().getTime()) + "-" + sciBitmapTempSeq + "-" + Math.floor(Math.random() * 100000) + ".png";
 }
 
 /*
@@ -428,6 +478,9 @@ function sciBitmapExportViaTempDoc(item, resolution) {
     var pngOpts;
     var prevDoc;
     var pad = 0;
+    var abLeft = 0;
+    var abTop = 0;
+    var scalePct;
 
     prevDoc = app.activeDocument;
     bounds = item.geometricBounds;
@@ -443,11 +496,19 @@ function sciBitmapExportViaTempDoc(item, resolution) {
         height + pad * 2
     );
     try {
+        abLeft = pad;
+        abTop = tempDoc.height - pad;
+        try {
+            if (tempDoc.artboards && tempDoc.artboards.length > 0 && tempDoc.artboards[0].artboardRect) {
+                abLeft = tempDoc.artboards[0].artboardRect[0] + pad;
+                abTop = tempDoc.artboards[0].artboardRect[1] - pad;
+            }
+        } catch (ignoreAb) {}
         dup = item.duplicate(tempDoc, ElementPlacement.PLACEATBEGINNING);
         try {
-            dup.position = [pad, tempDoc.height - pad];
+            dup.position = [abLeft, abTop];
         } catch (posErr) {
-            try { dup.translate(pad - bounds[0], (tempDoc.height - pad) - bounds[1]); } catch (ignoreTranslate) {}
+            try { dup.translate(abLeft - bounds[0], abTop - bounds[1]); } catch (ignoreTranslate) {}
         }
         try { app.activeDocument = tempDoc; } catch (ignoreActivate) {}
         pngOpts = new ExportOptionsPNG24();
@@ -455,11 +516,12 @@ function sciBitmapExportViaTempDoc(item, resolution) {
         pngOpts.transparency = true;
         pngOpts.artBoardClipping = true;
         try { pngOpts.horizontalScale = 100; pngOpts.verticalScale = 100; } catch (ignoreScale) {}
-        /* DPI hint via resolution when supported; otherwise 100% of artboard pts. */
+        /* Clamp to Illustrator PNG24 max scale (~776.19%) so 600 DPI does not throw and drop to 72 DPI. */
         try {
             if (resolution && resolution > 0) {
-                pngOpts.horizontalScale = (resolution / 72) * 100;
-                pngOpts.verticalScale = (resolution / 72) * 100;
+                scalePct = Math.min(775, Math.max(1, (resolution / 72) * 100));
+                pngOpts.horizontalScale = scalePct;
+                pngOpts.verticalScale = scalePct;
             }
         } catch (ignoreDpi) {}
         tempDoc.exportFile(tempFile, ExportType.PNG24, pngOpts);
@@ -758,7 +820,10 @@ function sciBitmapPlaceUprightCrop(item, file, pixelWidth, pixelHeight) {
         }
         try {
             replacement.move(item, ElementPlacement.PLACEBEFORE);
-        } catch (ignoreMove) {}
+        } catch (moveErr) {
+            try { replacement.remove(); } catch (ignoreRmMove) {}
+            throw new Error("Could not preserve original stacking order: " + (moveErr && moveErr.message ? moveErr.message : String(moveErr)));
+        }
         try {
             var nbox = replacement.boundingBox;
             if (nbox) {
@@ -771,20 +836,28 @@ function sciBitmapPlaceUprightCrop(item, file, pixelWidth, pixelHeight) {
             natH = Math.abs(Number(replacement.height)) || ph || 1;
         }
         if (pw > 0 && ph > 0) {
-            /* Prefer explicit crop pixel aspect when AI reports odd natural size. */
+            /* Prefer explicit crop pixel aspect while keeping natW/natH in points (do not mix px with pt scale). */
             var reportedAspect = natW / natH;
             var wantedAspect = pw / ph;
             if (!(reportedAspect > 0) || Math.abs(reportedAspect - wantedAspect) / wantedAspect > 0.02) {
-                natW = pw;
-                natH = ph;
+                if (oldIntrW > 0.01 && oldIntrH > 0.01) {
+                    natH = natW / wantedAspect;
+                } else {
+                    natW = pw;
+                    natH = ph;
+                }
             }
         }
         newW = natW * scale;
         newH = natH * scale;
         if (!(newW > 0.01)) { newW = frameW > 0 ? frameW : natW; }
         if (!(newH > 0.01)) { newH = newW * (natH / natW); }
-        replacement.width = newW;
-        replacement.height = newH;
+        if (typeof sciBitmapApplyPlacedSize === "function") {
+            sciBitmapApplyPlacedSize(replacement, newW, newH);
+        } else {
+            replacement.width = newW;
+            replacement.height = newH;
+        }
         /* AI position is top-left; Y grows upward so top = cy + height/2. */
         replacement.position = [cx - newW / 2, cy + newH / 2];
         sciBitmapAssertLinkedPath(replacement, file);
@@ -893,7 +966,7 @@ function sciBitmapReplaceSelectedCore(filePath, rotateDegrees, flipH, flipV, tar
     var cropPixelW = 0;
     var cropPixelH = 0;
     if (geomOpts && typeof geomOpts === "string") {
-        try { geomOpts = eval("(" + geomOpts + ")"); } catch (ignoreGeomParse) { geomOpts = null; }
+        try { geomOpts = sciBitmapParseJSON(geomOpts); } catch (ignoreGeomParse) { geomOpts = null; }
     }
     if (geomOpts && geomOpts.resetUpright) {
         resetUpright = true;
@@ -959,12 +1032,13 @@ function sciBitmapReplaceSelectedCore(filePath, rotateDegrees, flipH, flipV, tar
             }
         } catch (ignoreParent) {}
 
-        if (parentGroup) {
-            replacement = app.activeDocument.placedItems.add();
-        } else {
-            replacement = app.activeDocument.placedItems.add();
+        replacement = app.activeDocument.placedItems.add();
+        try {
+            replacement.file = file;
+        } catch (placeErrR) {
+            try { replacement.remove(); } catch (ignoreRmR) {}
+            throw new Error("Illustrator rejected linked file: " + file.fsName + " — " + (placeErrR && placeErrR.message ? placeErrR.message : String(placeErrR)));
         }
-        replacement.file = file;
         try {
             replacement.move(item, ElementPlacement.PLACEBEFORE);
         } catch (moveError) {
@@ -981,7 +1055,9 @@ function sciBitmapReplaceSelectedCore(filePath, rotateDegrees, flipH, flipV, tar
             mode = "replaced-with-linked";
         }
         item.remove();
-        replacement.selected = true;
+        if (!targetEntry) {
+            try { replacement.selected = true; } catch (ignoreSelR) {}
+        }
         finalItem = replacement;
     }
 
@@ -1077,7 +1153,7 @@ function captureSelectionLock() {
  */
 function verifySelectionLock(lockJson) {
     try {
-        var expected = typeof lockJson === "string" ? eval("(" + lockJson + ")") : lockJson;
+        var expected = typeof lockJson === "string" ? sciBitmapParseJSON(lockJson) : lockJson;
         if (!expected || !expected.objectKey || !expected.docId) { throw new Error("Missing target identity. Refresh and try again."); }
         if (!app.documents.length) { throw new Error("Document closed."); }
         var entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
@@ -1102,7 +1178,7 @@ function verifySelectionLock(lockJson) {
 
 // Verify and mutate in one host invocation. No event-loop gap between them.
 function sciBitmapAssertLock(lockJson) {
-    var result = eval("(" + verifySelectionLock(lockJson) + ")");
+    var result = sciBitmapParseJSON(verifySelectionLock(lockJson));
     if (!result.ok) { throw new Error(result.error || result.reason || "Target changed."); }
     return result.current;
 }
@@ -1129,29 +1205,13 @@ function replaceSelectedWithFile(filePath, rotateDegrees, flipH, flipV, geomJson
     var geomArg = null;
     if (geomJson != null && geomJson !== "" && geomJson !== "null") {
         if (typeof geomJson === "string") {
-            try { geomArg = eval("(" + geomJson + ")"); } catch (ignoreG) { geomArg = null; }
+            try { geomArg = sciBitmapParseJSON(geomJson); } catch (ignoreG) { geomArg = null; }
         } else {
             geomArg = geomJson;
         }
     }
     try {
-        if (typeof UndoModes !== "undefined" && typeof app.doScript === "function") {
-            app.doScript(
-                "sciBitmapUndoReplacePayload = sciBitmapReplaceSelectedCore(" +
-                    sciBitmapJSON(String(filePath)) + ", " + sciBitmapJSON(angleArg) + ", " +
-                    sciBitmapJSON(flipHArg) + ", " + sciBitmapJSON(flipVArg) + ", null, " +
-                    sciBitmapJSON(geomArg) + ");",
-                ScriptLanguage.JAVASCRIPT,
-                undefined,
-                UndoModes.ENTIRE_SCRIPT
-            );
-            if (typeof sciBitmapUndoReplacePayload !== "undefined" && sciBitmapUndoReplacePayload) {
-                resultPayload = sciBitmapUndoReplacePayload;
-            }
-        } else {
-            resultPayload = sciBitmapReplaceSelectedCore(filePath, angleArg, flipHArg, flipVArg, null, geomArg);
-        }
-        if (!resultPayload) { resultPayload = sciBitmapReplaceSelectedCore(filePath, angleArg, flipHArg, flipVArg, null, geomArg); }
+        resultPayload = sciBitmapReplaceSelectedCore(filePath, angleArg, flipHArg, flipVArg, null, geomArg);
         return sciBitmapResult(resultPayload);
     } catch (error) { return sciBitmapFailure(error); }
 }
@@ -1185,24 +1245,9 @@ function sciBitmapRotateSelectedCore(degrees) {
 }
 
 function rotateSelectedBitmap(degrees) {
-    var resultPayload = null;
     var angleArg = Number(degrees) || 0;
     try {
-        if (typeof UndoModes !== "undefined" && typeof app.doScript === "function") {
-            app.doScript(
-                "sciBitmapUndoRotatePayload = sciBitmapRotateSelectedCore(" + sciBitmapJSON(angleArg) + ");",
-                ScriptLanguage.JAVASCRIPT,
-                undefined,
-                UndoModes.ENTIRE_SCRIPT
-            );
-            if (typeof sciBitmapUndoRotatePayload !== "undefined" && sciBitmapUndoRotatePayload) {
-                resultPayload = sciBitmapUndoRotatePayload;
-            }
-        } else {
-            resultPayload = sciBitmapRotateSelectedCore(angleArg);
-        }
-        if (!resultPayload) { resultPayload = sciBitmapRotateSelectedCore(angleArg); }
-        return sciBitmapResult(resultPayload);
+        return sciBitmapResult(sciBitmapRotateSelectedCore(angleArg));
     } catch (error) { return sciBitmapFailure(error); }
 }
 
@@ -1235,26 +1280,10 @@ function sciBitmapFlipSelectedCore(flipH, flipV) {
 }
 
 function flipSelectedBitmap(flipH, flipV) {
-    var resultPayload = null;
     var flipHArg = flipH ? 1 : 0;
     var flipVArg = flipV ? 1 : 0;
     try {
-        if (typeof UndoModes !== "undefined" && typeof app.doScript === "function") {
-            app.doScript(
-                "sciBitmapUndoFlipPayload = sciBitmapFlipSelectedCore(" +
-                    sciBitmapJSON(flipHArg) + ", " + sciBitmapJSON(flipVArg) + ");",
-                ScriptLanguage.JAVASCRIPT,
-                undefined,
-                UndoModes.ENTIRE_SCRIPT
-            );
-            if (typeof sciBitmapUndoFlipPayload !== "undefined" && sciBitmapUndoFlipPayload) {
-                resultPayload = sciBitmapUndoFlipPayload;
-            }
-        } else {
-            resultPayload = sciBitmapFlipSelectedCore(flipHArg, flipVArg);
-        }
-        if (!resultPayload) { resultPayload = sciBitmapFlipSelectedCore(flipHArg, flipVArg); }
-        return sciBitmapResult(resultPayload);
+        return sciBitmapResult(sciBitmapFlipSelectedCore(flipHArg, flipVArg));
     } catch (error) { return sciBitmapFailure(error); }
 }
 
@@ -1311,6 +1340,110 @@ function releaseBitmapBatch(token) {
 }
 
 /* Scientific geometry and vector scale bars. Loaded by bitmap.jsx. See LICENSE. */
+function sciBitmapParseJSON(text) {
+    var s = String(text == null ? "" : text);
+    var at = 0;
+    var len = s.length;
+    function skipWs() {
+        var c;
+        while (at < len) {
+            c = s.charCodeAt(at);
+            if (c === 32 || c === 9 || c === 10 || c === 13) { at += 1; } else { break; }
+        }
+    }
+    function parseString() {
+        var out = "", ch, hex;
+        if (s.charAt(at) !== "\"") { throw new Error("Invalid JSON string"); }
+        at += 1;
+        while (at < len) {
+            ch = s.charAt(at);
+            at += 1;
+            if (ch === "\"") { return out; }
+            if (ch === "\\") {
+                if (at >= len) { throw new Error("Unterminated JSON escape"); }
+                ch = s.charAt(at);
+                at += 1;
+                if (ch === "\"" || ch === "\\" || ch === "/") { out += ch; }
+                else if (ch === "b") { out += "\b"; }
+                else if (ch === "f") { out += "\f"; }
+                else if (ch === "n") { out += "\n"; }
+                else if (ch === "r") { out += "\r"; }
+                else if (ch === "t") { out += "\t"; }
+                else if (ch === "u") {
+                    hex = s.substr(at, 4);
+                    if (!/^[0-9a-fA-F]{4}$/.test(hex)) { throw new Error("Invalid JSON unicode escape"); }
+                    out += String.fromCharCode(parseInt(hex, 16));
+                    at += 4;
+                } else {
+                    throw new Error("Invalid JSON escape");
+                }
+            } else {
+                out += ch;
+            }
+        }
+        throw new Error("Unterminated JSON string");
+    }
+    function parseNumber() {
+        var start = at, m, num;
+        m = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(s.substr(start));
+        if (!m) { throw new Error("Invalid JSON number"); }
+        at += m[0].length;
+        num = Number(m[0]);
+        if (!isFinite(num)) { throw new Error("Invalid JSON number"); }
+        return num;
+    }
+    function parseArray() {
+        var arr = [];
+        at += 1;
+        skipWs();
+        if (at < len && s.charAt(at) === "]") { at += 1; return arr; }
+        while (at < len) {
+            arr.push(parseValue());
+            skipWs();
+            if (s.charAt(at) === ",") { at += 1; skipWs(); continue; }
+            if (s.charAt(at) === "]") { at += 1; return arr; }
+            throw new Error("Invalid JSON array");
+        }
+        throw new Error("Unterminated JSON array");
+    }
+    function parseObject() {
+        var obj = {}, key;
+        at += 1;
+        skipWs();
+        if (at < len && s.charAt(at) === "}") { at += 1; return obj; }
+        while (at < len) {
+            skipWs();
+            key = parseString();
+            skipWs();
+            if (s.charAt(at) !== ":") { throw new Error("Expected ':' in JSON object"); }
+            at += 1;
+            obj[key] = parseValue();
+            skipWs();
+            if (s.charAt(at) === ",") { at += 1; skipWs(); continue; }
+            if (s.charAt(at) === "}") { at += 1; return obj; }
+            throw new Error("Invalid JSON object");
+        }
+        throw new Error("Unterminated JSON object");
+    }
+    function parseValue() {
+        var ch;
+        skipWs();
+        if (at >= len) { throw new Error("Unexpected end of JSON"); }
+        ch = s.charAt(at);
+        if (ch === "{") { return parseObject(); }
+        if (ch === "[") { return parseArray(); }
+        if (ch === "\"") { return parseString(); }
+        if (ch === "-" || (ch >= "0" && ch <= "9")) { return parseNumber(); }
+        if (s.substr(at, 4) === "true") { at += 4; return true; }
+        if (s.substr(at, 5) === "false") { at += 5; return false; }
+        if (s.substr(at, 4) === "null") { at += 4; return null; }
+        throw new Error("Unexpected token in JSON");
+    }
+    var val = parseValue();
+    skipWs();
+    if (at !== len) { throw new Error("Trailing characters in JSON"); }
+    return val;
+}
 function sciBitmapCorners(item) {
     var box=item.boundingBox,m=sciBitmapMatrixValues(item);
     if(!box || m.length!==6) { throw new Error('This object does not expose its intrinsic placed bounds.'); }
@@ -1323,8 +1456,13 @@ function sciBitmapCorners(item) {
 function sciBitmapFitCorners(item,wanted) {
     var box=item.boundingBox,m=sciBitmapMatrixValues(item),w=box[2]-box[0],h=box[3]-box[1];
     if(!w||!h)throw new Error('Invalid intrinsic frame');
-    var a=(wanted[1][0]-wanted[0][0])/w,b=(wanted[1][1]-wanted[0][1])/w,c=(wanted[3][0]-wanted[0][0])/h,d=(wanted[3][1]-wanted[0][1])/h;
-    var tx=wanted[0][0]-a*box[0]-c*box[1],ty=wanted[0][1]-b*box[0]-d*box[1],det=m[0]*m[3]-m[1]*m[2];
+    /* Align wanted (in geometricBounds space) into matrix space by removing the current (dx, dy) ruler/origin offset. */
+    var curPts=[[box[0],box[1]],[box[2],box[1]],[box[2],box[3]],[box[0],box[3]]],minX,maxY,ci,px,py,dx=0,dy=0,targetWanted=wanted;
+    for(ci=0;ci<4;ci++){px=m[0]*curPts[ci][0]+m[2]*curPts[ci][1]+m[4];py=m[1]*curPts[ci][0]+m[3]*curPts[ci][1]+m[5];if(ci===0){minX=px;maxY=py;}else{minX=Math.min(minX,px);maxY=Math.max(maxY,py);}}
+    try{var curB=item.geometricBounds;dx=curB[0]-minX;dy=curB[1]-maxY;}catch(ignoreOff){}
+    if(Math.abs(dx)>1e-6||Math.abs(dy)>1e-6){targetWanted=[];for(ci=0;ci<4;ci++){targetWanted.push([wanted[ci][0]-dx,wanted[ci][1]-dy]);}}
+    var a=(targetWanted[1][0]-targetWanted[0][0])/w,b=(targetWanted[1][1]-targetWanted[0][1])/w,c=(targetWanted[3][0]-targetWanted[0][0])/h,d=(targetWanted[3][1]-targetWanted[0][1])/h;
+    var tx=targetWanted[0][0]-a*box[0]-c*box[1],ty=targetWanted[0][1]-b*box[0]-d*box[1],det=m[0]*m[3]-m[1]*m[2];
     if(Math.abs(det)<1e-12)throw new Error('Singular artwork transform');
     var ia=m[3]/det,ib=-m[1]/det,ic=-m[2]/det,id=m[0]/det,itx=-(ia*m[4]+ic*m[5]),ity=-(ib*m[4]+id*m[5]);
     var delta=app.getIdentityMatrix();delta.mValueA=a*ia+c*ib;delta.mValueB=b*ia+d*ib;delta.mValueC=a*ic+c*id;delta.mValueD=b*ic+d*id;delta.mValueTX=a*itx+c*ity+tx;delta.mValueTY=b*itx+d*ity+ty;
@@ -1338,7 +1476,7 @@ function sciBitmapRelinkExact(item,file) {
 function sciBitmapScaleBar(lockJson,specJson) {
     var group=null,wrapper=null,item=null,originalParent=null,imageMoved=false,rollbackFailed=false,committed=false;
     try {
-        var info=sciBitmapAssertLock(lockJson),selected=sciBitmapCollectBitmaps(app.activeDocument.selection,false,[]),entry=selected[0],s=eval('('+specJson+')');
+        var info=sciBitmapAssertLock(lockJson),selected=sciBitmapCollectBitmaps(app.activeDocument.selection,false,[]),entry=selected[0],s=sciBitmapParseJSON(specJson);
         if(selected.length!==1)throw new Error('Select exactly one image for its scale bar');
         item=entry.item;
         if(item.typename!=='PlacedItem')throw new Error('Scale bar requires a linked placed image');
@@ -1390,11 +1528,11 @@ function sciBitmapScaleBar(lockJson,specJson) {
         var line=group.pathItems.add();line.setEntirePath([start,end]);line.filled=false;line.stroked=true;line.strokeWidth=s.lineWidth;line.strokeColor=color;
         if(includeText){
             var label=group.textFrames.add();label.contents=String(s.label);label.textRange.characterAttributes.size=s.fontSize;sciBitmapApplyFigureType(label.textRange.characterAttributes,'','regular');label.textRange.characterAttributes.fillColor=color;
-            label.position=[start[0]+(end[0]-start[0])/2-label.width/2,start[1]-(s.fontSize+2)];
+            label.position=[start[0]+(end[0]-start[0])/2-label.width/2,(start[1]+end[1])/2-(s.fontSize+2)];
         }
         // The text stays upright for readability; the line follows source-X, including rotation/shear.
         group.note='SCI_SCALE_V1:'+sciBitmapJSON({objectKey:info.objectKey,sourcePath:info.sourcePath,calibration:s.calibration,displayPixelsX:s.displayPixelsX,length:s.length,unit:s.unit,includeText:includeText,corners:p,createdAt:(new Date()).toUTCString()});
-        var old=[];for(var i=0;i<app.activeDocument.groupItems.length;i++){var g=app.activeDocument.groupItems[i];if(g===group)continue;try{if(g.note&&g.note.indexOf('SCI_SCALE_V1:')===0){var note=eval('('+g.note.substr(13)+')');if(note.objectKey===info.objectKey)old.push(g);}}catch(ignore){}}
+        var old=[];for(var i=0;i<app.activeDocument.groupItems.length;i++){var g=app.activeDocument.groupItems[i];if(g===group)continue;try{if(g.note&&g.note.indexOf('SCI_SCALE_V1:')===0){var note=sciBitmapParseJSON(g.note.substr(13));if(note&&note.objectKey===info.objectKey)old.push(g);}}catch(ignore){}}
         if(originalParent.typename==='Layer'){
             wrapper=app.activeDocument.groupItems.add();wrapper.name='SCI image + scale';
             wrapper.move(item,ElementPlacement.PLACEBEFORE);
@@ -1405,12 +1543,12 @@ function sciBitmapScaleBar(lockJson,specJson) {
         group.zOrder(ZOrderMethod.BRINGTOFRONT);
         committed=true;
         // Replace only a previous generated bar for this exact image.
-        for(i=0;i<old.length;i++)old[i].remove();
+        for(i=0;i<old.length;i++){try{old[i].remove();}catch(ignoreOldScale){}}
         try{app.redraw();}catch(ignoreRedraw){}
         return sciBitmapResult({ok:true,label:s.label,includeText:includeText,grouped:true});
     }catch(e){
         if(!committed){
-            if(imageMoved){try{item.move(originalParent,ElementPlacement.PLACEATEND);}catch(rollback){rollbackFailed=true;e=new Error(e.message+'; image rollback failed — use Undo and inspect the image.');}}
+            if(imageMoved){try{if(wrapper){item.move(wrapper,ElementPlacement.PLACEBEFORE);}else{item.move(originalParent,ElementPlacement.PLACEATEND);}}catch(rollback){rollbackFailed=true;e=new Error(e.message+'; image rollback failed — use Undo and inspect the image.');}}
             if(group){try{group.remove();}catch(ignoreGroup){}}
             if(wrapper&&!rollbackFailed){try{wrapper.remove();}catch(ignoreWrapper){}}
         }
@@ -1533,7 +1671,7 @@ function sciBitmapFigureLabel(lockJson, specJson) {
     var group = null;
     try {
         var info = sciBitmapAssertLock(lockJson), entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
-        var item = entry && entry.item, s = eval('(' + specJson + ')'), text = String(s.text || '').replace(/^\s+|\s+$/g, '');
+        var item = entry && entry.item, s = sciBitmapParseJSON(specJson), text = String(s.text || '').replace(/^\s+|\s+$/g, '');
         var positions = { 'top-left': 1, 'top-right': 1, 'bottom-left': 1, 'bottom-right': 1, 'outside-top-left': 1, 'outside-top-right': 1 };
         var size = Number(s.size), margin = Number(s.margin), verticalOffset = Number(s.verticalOffset == null ? 0 : s.verticalOffset), bounds, left, top, right, bottom, color, frame, width, height, x, y, stainCount, old = [], i, g, note;
         if (!item || (item.typename !== 'PlacedItem' && item.typename !== 'RasterItem')) { throw new Error('Figure label requires one image.'); }
@@ -1566,13 +1704,13 @@ function sciBitmapFigureLabel(lockJson, specJson) {
             if (g === group) { continue; }
             try {
                 if (g.note && g.note.indexOf('SCI_FIGLABEL_V1:') === 0) {
-                    note = eval('(' + g.note.substr(16) + ')');
-                    if (note.objectKey === info.objectKey) { old.push(g); }
+                    note = sciBitmapParseJSON(g.note.substr(16));
+                    if (note && note.objectKey === info.objectKey) { old.push(g); }
                 }
             } catch (ignore) {}
         }
-        for (i = 0; i < old.length; i++) { old[i].remove(); }
-        app.redraw();
+        for (i = 0; i < old.length; i++) { try { old[i].remove(); } catch (ignoreOldLabel) {} }
+        try { app.redraw(); } catch (ignoreRedrawLabel) {}
         return sciBitmapResult({ ok: true, text: text, position: s.position, stainCount: stainCount });
     } catch (e) { if (group) { try { group.remove(); } catch (ignoreRemove) {} } return sciBitmapFailure(e); }
 }
@@ -1585,7 +1723,7 @@ function sciBitmapFigureLabel(lockJson, specJson) {
 function sciBitmapHexColor(hex) {
     var color = new RGBColor();
     var h = String(hex || '');
-    if (!/^#[0-9a-f]{6}$/i.test(h)) { throw new Error('Invalid inset stroke color'); }
+    if (!/^#[0-9a-f]{6}$/i.test(h)) { throw new Error('Invalid hex color'); }
     color.red = parseInt(h.substr(1, 2), 16);
     color.green = parseInt(h.substr(3, 2), 16);
     color.blue = parseInt(h.substr(5, 2), 16);
@@ -1630,17 +1768,26 @@ function sciBitmapQuadAxisAligned(quad) {
 function sciBitmapFileNyToCornerNy(corners, fileNy) {
     /* fileNy 0 = top of raster file. boundingBox×matrix corner order can put
        corner[0] at visual bottom; map file Y onto the visually upper edge.
-       Involutive: also maps corner UV → file Y. */
+       At 90°/270° rotation (topEdge ≈ botEdge), fall back to 2D cross product sign. */
     var topEdge = (corners[0][1] + corners[1][1]) * 0.5;
     var botEdge = (corners[2][1] + corners[3][1]) * 0.5;
-    if (topEdge >= botEdge) { return fileNy; }
+    if (Math.abs(topEdge - botEdge) <= 0.05) {
+        var ux = corners[1][0] - corners[0][0], uy = corners[1][1] - corners[0][1];
+        var vx = corners[3][0] - corners[0][0], vy = corners[3][1] - corners[0][1];
+        return (ux * vy - uy * vx) > 0 ? (1 - fileNy) : fileNy;
+    }
+    if (topEdge > botEdge) { return fileNy; }
     return 1 - fileNy;
 }
 function sciBitmapFileNormQuad(item, corners, fileCorners) {
     /* fileCorners: TL,TR,BR,BL in file UV (y=0 at file top). */
     var i, nx, ny, out = [], b, L, T, R, Btm, ux, uy, vx, vy;
-    if (sciBitmapQuadAxisAligned(corners)) {
-        /* Axis-aligned: geometricBounds so file top → artboard top even when
+    ux = corners[1][0] - corners[0][0]; uy = corners[1][1] - corners[0][1];
+    vx = corners[3][0] - corners[0][0]; vy = corners[3][1] - corners[0][1];
+    /* Only take the geometricBounds shortcut when unrotated & unflipped in X (ux > 0, uy ≈ 0, vx ≈ 0).
+       90°/180°/270° rotations and horizontal flips are still axis-aligned but require corner-basis mapping. */
+    if (sciBitmapQuadAxisAligned(corners) && ux > 0 && Math.abs(uy) <= 0.05 && Math.abs(vx) <= 0.05) {
+        /* Axis-aligned upright: geometricBounds so file top → artboard top even when
            sciBitmapCorners is BL-first (ROI box otherwise sits too high / wrong). */
         try { b = item.geometricBounds; } catch (ignoreB) { b = null; }
         if (b && isFinite(b[0]) && isFinite(b[1]) && isFinite(b[2]) && isFinite(b[3])) {
@@ -1652,8 +1799,6 @@ function sciBitmapFileNormQuad(item, corners, fileCorners) {
             return out;
         }
     }
-    ux = corners[1][0] - corners[0][0]; uy = corners[1][1] - corners[0][1];
-    vx = corners[3][0] - corners[0][0]; vy = corners[3][1] - corners[0][1];
     for (i = 0; i < 4; i++) {
         nx = Number(fileCorners[i].x);
         ny = sciBitmapFileNyToCornerNy(corners, Number(fileCorners[i].y));
@@ -1687,7 +1832,7 @@ function sciBitmapInsetNoteList() {
         g = app.activeDocument.groupItems[i];
         try {
             if (g.note && g.note.indexOf('SCI_INSET_V1:') === 0) {
-                note = eval('(' + g.note.substr(13) + ')');
+                note = sciBitmapParseJSON(g.note.substr(13));
                 out.push({ group: g, note: note });
             }
         } catch (ignore) {}
@@ -1768,18 +1913,18 @@ function sciBitmapInset(lockJson, specJson) {
         var info = sciBitmapAssertLock(lockJson);
         var entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
         var item = entry.item;
-        var s = eval('(' + specJson + ')');
+        var s = sciBitmapParseJSON(specJson);
         var corners, norm, gap, anchor, frameW, frameH, sizeW, sizeH, bounds, pos, file, quad, i;
         var frameStyle, leaderStyle, ux, uy, vx, vy, x0, y0, x1, y1;
         var scaleSkipped = false, old, oldPaths, pi, placedPath, notePath;
         if (item.typename !== 'PlacedItem' || !item.file) { throw new Error('Inset requires a linked placed image'); }
         if (!s || !s.norm || !s.file) { throw new Error('Invalid inset settings'); }
-        norm = s.norm;
-        if (!(Number(norm.w) > 0.002 && Number(norm.h) > 0.002)) { throw new Error('Inset region is empty'); }
-        if (Number(norm.x) < 0) { norm.w = Number(norm.w) + Number(norm.x); norm.x = 0; }
-        if (Number(norm.y) < 0) { norm.h = Number(norm.h) + Number(norm.y); norm.y = 0; }
-        if (Number(norm.x) + Number(norm.w) > 1) { norm.w = 1 - Number(norm.x); }
-        if (Number(norm.y) + Number(norm.h) > 1) { norm.h = 1 - Number(norm.y); }
+        norm = { x: Number(s.norm.x), y: Number(s.norm.y), w: Number(s.norm.w), h: Number(s.norm.h) };
+        if (norm.x < 0) { norm.w = norm.w + norm.x; norm.x = 0; }
+        if (norm.y < 0) { norm.h = norm.h + norm.y; norm.y = 0; }
+        if (norm.x + norm.w > 1) { norm.w = 1 - norm.x; }
+        if (norm.y + norm.h > 1) { norm.h = 1 - norm.y; }
+        if (!(norm.w > 0.002 && norm.h > 0.002)) { throw new Error('Inset region is empty'); }
         frameStyle = s.frame || { weight: 1.5, color: '#ff0000', dashes: [], corner: 'miter', radius: 0 };
         if (!(frameStyle.weight > 0 && frameStyle.weight <= 20)) { throw new Error('Invalid inset settings'); }
         leaderStyle = s.leaders && s.leaders.enabled ? s.leaders : null;
@@ -1895,7 +2040,7 @@ function sciBitmapInset(lockJson, specJson) {
                 try { placedPath = String(cand.file && (cand.file.fsName || cand.file) || ''); } catch (ignoreP) {}
                 for (i = 0; i < oldPaths.length; i++) {
                     notePath = oldPaths[i];
-                    if (placedPath && notePath && placedPath === notePath && notePath !== String(file.fsName)) {
+                    if (placedPath && notePath && sciBitmapPathsEqual(placedPath, notePath) && !sciBitmapPathsEqual(notePath, String(file.fsName))) {
                         try { cand.remove(); } catch (ignorePr) {}
                         break;
                     }
@@ -2016,7 +2161,7 @@ function sciBitmapInsetScale(group, placed, s) {
                     label.textRange.characterAttributes.size = s.fontSize;
                     sciBitmapApplyFigureType(label.textRange.characterAttributes, '', 'regular');
                     label.textRange.characterAttributes.fillColor = color;
-                    label.position = [start[0] + (end[0] - start[0]) / 2 - label.width / 2, start[1] - (s.fontSize + 2)];
+                    label.position = [start[0] + (end[0] - start[0]) / 2 - label.width / 2, (start[1] + end[1]) / 2 - (s.fontSize + 2)];
                 }
                 return;
             }
@@ -2045,6 +2190,6 @@ function sciBitmapInsetScale(group, placed, s) {
         label.textRange.characterAttributes.size = s.fontSize;
         sciBitmapApplyFigureType(label.textRange.characterAttributes, '', 'regular');
         label.textRange.characterAttributes.fillColor = color;
-        label.position = [start[0] + (end[0] - start[0]) / 2 - label.width / 2, start[1] - (s.fontSize + 2)];
+        label.position = [start[0] + (end[0] - start[0]) / 2 - label.width / 2, (start[1] + end[1]) / 2 - (s.fontSize + 2)];
     }
 }

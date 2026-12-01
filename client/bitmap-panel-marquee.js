@@ -482,6 +482,7 @@
    * Keep source buffers immutable; use the same affine map for pixels and crop.
    */
   function linkedPreviewMatrix() {
+    if (api.previewMatchesArtboard || api.previewBakedExif) { return [1, 0, 0, 1]; }
     var m=api.lastSelectedItem && api.lastSelectedItem.linked && api.lastSelectedItem.matrix;
     if (!m || m.length<4) return [1,0,0,1];
     var a=Number(m[0]),b=-Number(m[1]),c=Number(m[2]),d=-Number(m[3]);
@@ -823,7 +824,8 @@
     if (!api.byId('insetGap')) { return; }
     var insetAspectEl = api.byId('insetAspectMode');
     if (insetAspectEl) {
-      commitInsetAspect(readInsetAspectMode() || '4:3');
+      var savedAspect = normalizeAspectToken(api.settings && api.settings.insetAspectMode);
+      commitInsetAspect(savedAspect || readInsetAspectMode() || '4:3');
       selectInsetAspectOption(insetAspectEl, insetAspectToken);
     }
     api.byId('insetGap').value = api.settings.insetGap != null ? api.settings.insetGap : 12;
@@ -882,17 +884,26 @@
 
   function writeInsetRect(left, top, width, height, opts) {
     var quiet = opts && opts.quiet;
+    var src;
     if (!api.byId('insetLeft')) { return; }
-    left = Math.round(left);
-    top = Math.round(top);
+    left = Math.max(0, Math.round(left));
+    top = Math.max(0, Math.round(top));
     width = Math.max(0, Math.round(width));
     height = Math.max(0, Math.round(height));
+    src = getCropSourceSize();
+    if (src && src.width > 0 && src.height > 0 && width > 0 && height > 0) {
+      if (left >= src.width) { left = Math.max(0, src.width - 1); }
+      if (top >= src.height) { top = Math.max(0, src.height - 1); }
+      width = Math.min(width, src.width - left);
+      height = Math.min(height, src.height - top);
+    }
     api.byId('insetLeft').value = left;
     api.byId('insetTop').value = top;
     api.byId('insetWidth').value = width;
     api.byId('insetHeight').value = height;
     if (!quiet) { api.saveSettings(); }
     updateInsetOverlay();
+    if (api.marqueeMode === 'inset') { updateCropOverlay(); }
   }
 
   function normalizeAspectToken(raw) {
@@ -1229,11 +1240,8 @@
   }
 
   function currentInsetFileRect() {
-    var rect = readInsetRect();
-    var layout = api.getPreviewLayoutSize() || getCropSourceSize();
-    var iw = (layout && layout.width) || 0;
-    var ih = (layout && layout.height) || 0;
-    return overlayRectToSourceRect(rect, iw, ih);
+    /* insetLeft/Top/Width/Height are already stored in source-file coordinates by writeOverlayCropRect / onInsetNumeric. */
+    return readInsetRect();
   }
 
   /* Map an overlay-space axis-aligned rect to 4 source-UV corners (TL,TR,BR,BL).
@@ -1437,70 +1445,75 @@
     fileRect = currentInsetFileRect();
     /* Round crop L/T/W/H the same way api.rasterizeWithCanvas does, so ROI frame UV
        covers exactly the pixels written into the inset PNG (avoids 1px drift). */
-    fileRect = api.Core.cropRect({
-      cropLeft: fileRect.left,
-      cropTop: fileRect.top,
-      cropWidth: fileRect.width,
-      cropHeight: fileRect.height
-    }, src.width, src.height);
-    sourcePath = api.sourceFor(api.lastObjectKey, api.lastSourcePath);
-    opts = {
-      cropLeft: fileRect.left,
-      cropTop: fileRect.top,
-      cropWidth: fileRect.width,
-      cropHeight: fileRect.height,
-      identityPixels: true,
-      format: 'PNG',
-      brightness: 0,
-      contrast: 0,
-      toneLow: 0,
-      toneHigh: 255,
-      channels: window.SciBitmapWorkflow.channelsDefault()
-    };
-    if (cropNeedsDisplayBake()) {
-      opts.cropDisplaySpace = true;
-      opts.displayMatrix = linkedPreviewMatrix();
-      stored = api.Core.cropRect({
-        cropLeft: stored.left,
-        cropTop: stored.top,
-        cropWidth: stored.width,
-        cropHeight: stored.height
+    try {
+      fileRect = api.Core.cropRect({
+        cropLeft: fileRect.left,
+        cropTop: fileRect.top,
+        cropWidth: fileRect.width,
+        cropHeight: fileRect.height
       }, src.width, src.height);
-      opts.cropLeft = stored.left;
-      opts.cropTop = stored.top;
-      opts.cropWidth = stored.width;
-      opts.cropHeight = stored.height;
+      sourcePath = api.sourceFor(api.lastObjectKey, api.lastSourcePath);
+      opts = {
+        cropLeft: fileRect.left,
+        cropTop: fileRect.top,
+        cropWidth: fileRect.width,
+        cropHeight: fileRect.height,
+        identityPixels: true,
+        format: 'PNG',
+        brightness: 0,
+        contrast: 0,
+        toneLow: 0,
+        toneHigh: 255,
+        channels: window.SciBitmapWorkflow.channelsDefault()
+      };
+      if (cropNeedsDisplayBake()) {
+        opts.cropDisplaySpace = true;
+        opts.displayMatrix = linkedPreviewMatrix();
+        stored = api.Core.cropRect({
+          cropLeft: stored.left,
+          cropTop: stored.top,
+          cropWidth: stored.width,
+          cropHeight: stored.height
+        }, src.width, src.height);
+        opts.cropLeft = stored.left;
+        opts.cropTop = stored.top;
+        opts.cropWidth = stored.width;
+        opts.cropHeight = stored.height;
+      }
+      outPath = api.durableOutputPath(sourcePath, '.png');
+    } catch (prepErr) {
+      api.notice(api.localizeMsg(prepErr && prepErr.message ? prepErr.message : String(prepErr)), 'error');
+      return;
     }
-    outPath = api.durableOutputPath(sourcePath, '.png');
     api.setApplyRunning(true);
     api.notice(api.t('insetWorking'), 'busy');
-    api.rasterizeWithCanvas(sourcePath, opts).then(function (raster) {
-      return api.writeRasterToFile(raster, outPath, { format: 'PNG', dpi: Number(api.byId('dpi').value) || 300 });
-    }).then(function (processed) {
-      var region = insetNormForApply(fileRect, stored);
-      var scaleSpec = buildInsetScaleSpec(processed.width);
-      var skipped = scaleSpec && scaleSpec.skipped;
-      var spec = {
-        file: processed.path,
-        pixelWidth: processed.width,
-        pixelHeight: processed.height,
-        norm: region.norm,
-        frameCorners: region.frameCorners,
-        gap: api.settings.insetGap,
-        anchor: api.settings.insetAnchor,
-        frame: frameStyle,
-        leaders: leaderStyle,
-        scaleBar: skipped ? null : scaleSpec
-      };
-      return api.captureOperationLock().then(function (lock) {
+    api.captureOperationLock().then(function (lock) {
+      return api.rasterizeWithCanvas(sourcePath, opts).then(function (raster) {
+        return api.writeRasterToFile(raster, outPath, { format: 'PNG', dpi: Number(api.byId('dpi').value) || 300 });
+      }).then(function (processed) {
+        var region = insetNormForApply(fileRect, stored);
+        var scaleSpec = buildInsetScaleSpec(processed.width);
+        var skipped = scaleSpec && scaleSpec.skipped;
+        var spec = {
+          file: processed.path,
+          pixelWidth: processed.width,
+          pixelHeight: processed.height,
+          norm: region.norm,
+          frameCorners: region.frameCorners,
+          gap: api.settings.insetGap,
+          anchor: api.settings.insetAnchor,
+          frame: frameStyle,
+          leaders: leaderStyle,
+          scaleBar: skipped ? null : scaleSpec
+        };
         return api.ensureHostScript().then(function () {
           return api.evalHost('sciBitmapInset(' + api.quoteExtendScript(JSON.stringify(lock)) + ',' + api.quoteExtendScript(JSON.stringify(spec)) + ')');
+        }).then(api.parseHostResult).then(function (placed) {
+          var msg = api.t('insetDone', { w: processed.width, h: processed.height });
+          if (placed && placed.scaleBar) { msg += api.t('insetScaleAdded'); }
+          else if (api.settings.insetScaleOn) { msg += api.t('insetScaleSkipped'); }
+          api.notice(msg);
         });
-      }).then(api.parseHostResult).then(function (placed) {
-        var msg = api.t('insetDone', { w: processed.width, h: processed.height });
-        if (placed && placed.scaleBar) { msg += api.t('insetScaleAdded'); }
-        else if (api.settings.insetScaleOn) { msg += api.t('insetScaleSkipped'); }
-        api.notice(msg);
       });
     }).catch(function (err) {
       api.notice(api.localizeMsg(err && err.message ? err.message : String(err)), 'error');
@@ -1576,7 +1589,7 @@
        Black/white sample pick still runs below when crop is disarmed. */
     if (api.marqueeMode !== 'inset' && !api.cropDrawArmed && !api.pickMode) { return; }
     if(api.cropDrag)onCropPointerUp();
-    api.cropStartRect=readCropRect();
+    api.cropStartRect = (api.marqueeMode === 'inset') ? readInsetRect() : readCropRect();
     var stage = api.byId('previewStage');
     var handle;
     var pt;
@@ -1614,12 +1627,19 @@
       mode = api.pickMode;
       srcPt = pointerToImagePx(event.clientX, event.clientY) || dispPt;
       (function () {
-        var drect = getDisplayedImageClientRect();
         var dx;
         var dy;
-        if (drect && api.previewBase) {
-          dx = srcPt.x / src.width * api.previewBase.width;
-          dy = srcPt.y / src.height * api.previewBase.height;
+        if (api.previewBase && api.previewBase.width > 0 && api.previewBase.height > 0) {
+          if (artboardOrientActive() && iw > 0 && ih > 0) {
+            dx = dispPt.x / iw * api.previewBase.width;
+            dy = dispPt.y / ih * api.previewBase.height;
+          } else if (src && src.width > 0 && src.height > 0) {
+            dx = srcPt.x / src.width * api.previewBase.width;
+            dy = srcPt.y / src.height * api.previewBase.height;
+          } else {
+            dx = srcPt.x;
+            dy = srcPt.y;
+          }
           sample = api.samplePreviewNeighborhood(dx, dy, 2);
         } else {
           sample = api.samplePreviewNeighborhood(srcPt.x, srcPt.y, 2);

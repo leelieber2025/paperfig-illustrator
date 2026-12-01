@@ -80,8 +80,25 @@ if ($sameDir) {
 
 # 1.2.9: copy into a staged folder, check it, then swap. The previous install stays
 # in place until the new tree is complete (same order as install.sh on macOS).
-$excludeDirNames = @('.git', '.github', '.tools', 'node_modules', '__pycache__', 'dist', 'install', '.ipynb_checkpoints')
-$excludeFileNames = @('install.ps1', 'install.bat', 'install.sh', 'install.command', 'uninstall.ps1', 'uninstall.bat', 'uninstall.sh', 'uninstall.command', '_probe.js')
+$excludeDirNames = @('.git', '.github', '.tools', 'node_modules', '__pycache__', 'dist', 'install', '.ipynb_checkpoints', 'tests')
+$excludeFileNames = @('install.ps1', 'install.bat', 'install.sh', 'install.command', 'uninstall.ps1', 'uninstall.bat', 'uninstall.sh', 'uninstall.command', '_probe.js', 'package-lock.json', '.DS_Store', 'Thumbs.db', '.gitignore', '.gitattributes')
+
+function Copy-FilteredTree {
+  param([string]$SrcDir, [string]$DstDir)
+  if (-not (Test-Path -LiteralPath $DstDir)) {
+    New-Item -ItemType Directory -Path $DstDir -Force | Out-Null
+  }
+  Get-ChildItem -LiteralPath $SrcDir -Force | ForEach-Object {
+    $name = $_.Name
+    if ($_.PSIsContainer) {
+      if ($excludeDirNames -contains $name) { return }
+      Copy-FilteredTree -SrcDir $_.FullName -DstDir (Join-Path $DstDir $name)
+    } else {
+      if ($excludeFileNames -contains $name) { return }
+      Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $DstDir $name) -Force -ErrorAction Stop
+    }
+  }
+}
 
 function Test-StageValid {
   param([string]$Dir)
@@ -105,13 +122,7 @@ if (-not $sameDir) {
     'Preparing and checking the new folder. The current install stays until that succeeds.' `
     'Cyan'
   try {
-    New-Item -ItemType Directory -Path $stage -Force | Out-Null
-    Get-ChildItem -LiteralPath $source -Force | ForEach-Object {
-      $name = $_.Name
-      if ($excludeDirNames -contains $name) { return }
-      if ($excludeFileNames -contains $name) { return }
-      Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage $name) -Recurse -Force -ErrorAction Stop
-    }
+    Copy-FilteredTree -SrcDir $source -DstDir $stage
   } catch {
     Remove-Quiet $stage
     Write-Bi `

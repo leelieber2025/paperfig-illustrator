@@ -18,10 +18,11 @@ var zipPath = path.join(distDir, zipName);
 
 var EXCLUDE_DIRS = {
   '.git': 1, '.github': 1, '.tools': 1, node_modules: 1, dist: 1, '_pack_stage': 1,
-  '.ipynb_checkpoints': 1
+  '.ipynb_checkpoints': 1, tests: 1
 };
 var EXCLUDE_FILES = {
-  'package-lock.json': 1, '.gitignore': 1, '_probe.js': 1
+  'package-lock.json': 1, '.gitignore': 1, '.gitattributes': 1, '_probe.js': 1,
+  'pack.js': 1, 'release-name.js': 1, 'read-raw.groovy': 1
 };
 
 var EXCLUDE_ROOT_FILES = {
@@ -99,7 +100,19 @@ if (fs.existsSync(zipPath)) { fs.unlinkSync(zipPath); }
 var absZip = path.resolve(zipPath);
 var EXEC_RE = /\.(sh|command)$/i;
 
+function ensureExecModes(dir) {
+  fs.readdirSync(dir).forEach(function (n) {
+    var p = path.join(dir, n);
+    var st = fs.lstatSync(p);
+    if (st.isDirectory()) { ensureExecModes(p); }
+    else if (st.isFile() && EXEC_RE.test(n)) {
+      try { fs.chmodSync(p, 0o755); } catch (ignoreChmod) {}
+    }
+  });
+}
+
 function tryZipCli() {
+  ensureExecModes(stage);
   cp.execFileSync('zip', ['-r', '-q', absZip, 'paperfig'], { cwd: stageRoot, stdio: 'inherit' });
   /* zip(1) on Unix preserves modes from stage; on Windows often unavailable. */
 }

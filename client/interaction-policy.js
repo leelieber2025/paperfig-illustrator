@@ -14,6 +14,7 @@
       && (!s || s.marqueeMode !== 'inset') && !(s && s.cropArmed) && !endpointPick;
     if (endpointPick && button === 0 && !space) { return 'pick'; }
     if (button === 1 || (button === 0 && space) || handPan) { return 'pan'; }
+    if (button !== 0) { return 'none'; }
     if (!(s && s.cropDrag) && ((s && s.altKey) || (s && s.shiftKey)) && (s && s.hasPreview)
         && !(s && s.samplePick) && !endpointPick && !(s && s.onHandle)) {
       return 'compare';
@@ -37,7 +38,7 @@
       for (i = next.length - 1; i >= 0; i -= 1) {
         if (next[i].background) { dropped.push(next.splice(i, 1)[0]); }
       }
-      next.unshift(job);
+      next.push(job);
       return { queue: next, accepted: true, dropped: dropped };
     }
     for (i = 0; i < next.length; i += 1) {

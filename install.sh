@@ -150,6 +150,7 @@ if [[ "${SAME_DIR}" == 0 ]]; then
   fi
   if [[ -d "${DEST}" ]]; then
     BACKUP="${DEST_ROOT}/.paperfig-prev.$$"
+    rm -rf "${BACKUP}" 2>/dev/null || true
     if ! mv "${DEST}" "${BACKUP}"; then
       fail_keep_old \
         '错误：无法暂时移开旧安装。旧安装未改动。请先完全退出 Illustrator，再重新运行。' \

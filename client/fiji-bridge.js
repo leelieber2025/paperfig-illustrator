@@ -24,6 +24,7 @@
 
   function expandHome(value) {
     if (!value || value.charAt(0) !== '~' || !os) { return value; }
+    if (value.length > 1 && value.charAt(1) !== '/' && value.charAt(1) !== '\\') { return value; }
     return path.join(os.homedir(), value.slice(1).replace(/^[\\/]/, ''));
   }
 
@@ -162,7 +163,8 @@
     var resolvedExecutable = resolveExecutable(executable);
     var resolvedMacro = path.resolve(cleanPath(macroPath));
     var macroStat = exists(resolvedMacro);
-    var timeoutMs = Number(options.timeoutMs || 120000);
+    var rawTimeout = Number(options.timeoutMs);
+    var timeoutMs = (isFinite(rawTimeout) && rawTimeout > 0) ? rawTimeout : 120000;
     var args = launcherArgs(resolvedExecutable, options.script ? 'script' : 'macro', resolvedMacro);
 
     if (!macroStat || !macroStat.isFile()) {
@@ -175,9 +177,19 @@
     return new Promise(function (resolve, reject) {
       var stdout = '';
       var stderr = '';
+      var sawSuccessMarker = false;
       var settled = false;
       var timer;
       var proc;
+
+      function checkChunkMarker(text) {
+        if (sawSuccessMarker) { return; }
+        if (options.successMarker) {
+          if (text.indexOf(options.successMarker) !== -1) { sawSuccessMarker = true; }
+        } else if (/SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(text)) {
+          sawSuccessMarker = true;
+        }
+      }
 
       try {
         proc = childProcess.spawn(resolvedExecutable, args, {
@@ -193,12 +205,26 @@
       timer = setTimeout(function () {
         if (settled) { return; }
         settled = true;
-        try { proc.kill(); } catch (ignore) {}
+        try {
+          if (typeof process !== 'undefined' && process.platform === 'win32' && proc.pid) {
+            childProcess.spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true });
+          } else {
+            proc.kill('SIGKILL');
+          }
+        } catch (ignore) {
+          try { proc.kill(); } catch (ignore2) {}
+        }
         reject(new Error('Fiji timed out after ' + timeoutMs + ' ms.'));
       }, timeoutMs);
 
-      proc.stdout.on('data', function (chunk) { stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT); });
-      proc.stderr.on('data', function (chunk) { stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT); });
+      proc.stdout.on('data', function (chunk) {
+        stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT);
+        checkChunkMarker(stdout);
+      });
+      proc.stderr.on('data', function (chunk) {
+        stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT);
+        checkChunkMarker(stderr);
+      });
       proc.on('error', function (error) {
         if (settled) { return; }
         settled = true;
@@ -217,9 +243,9 @@
         /* 0.8.1: callers may name the exact marker they expect; otherwise accept
          * any SCI_*_OK marker (the old SCI_BITMAP_-only regex rejected
          * SCI_RGB_DECODE_OK whenever Fiji exited non-zero). */
-        hasSuccess = options.successMarker ?
+        hasSuccess = sawSuccessMarker || (options.successMarker ?
           combined.indexOf(options.successMarker) !== -1 :
-          /SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(combined);
+          /SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(combined));
         if (code === 0 || hasSuccess) {
           resolve({ code: code, signal: signal, stdout: stdout, stderr: stderr, executable: resolvedExecutable });
         } else {
@@ -253,6 +279,6 @@
     launcherArgs: launcherArgs,
     testConnection: testConnection,
     runMacro: runMacro,
-    runScript: function(executable,script,options){options=options||{};options.script=true;return runMacro(executable,script,null,options);}
+    runScript: function(executable,script,options){var opts=Object.assign({},options||{},{script:true});return runMacro(executable,script,null,opts);}
   };
 }(this));
