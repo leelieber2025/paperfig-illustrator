@@ -200,6 +200,29 @@ await test('RGB final record failure reports applied image and keeps a recovery 
  finally{ctx.window.PaperFigOutput.writeJsonAtomic=writer;}
  api.recoverRgbRecords();assert.equal(JSON.parse(fs.readFileSync(target.file.fsName+'.json','utf8')).status,'applied');assert.equal(Object.keys(JSON.parse(storage.paperfig_rgb_record_recovery_v1)).length,0);
 });
+await test('LUT chosen in the panel changes live preview and Apply pixels',async()=>{
+ const sharp=require('sharp'),Luts=require(path.join(root,'client/luts.js'));
+ const p=path.join(out,'lut-source.png');await sharp({create:{width:64,height:48,channels:3,background:'#c86432'}}).png().toFile(p);
+ const target=placed('LUT1',p);doc.selection=[target];await api.inspectSelection({quiet:true});await waitFor(()=>api.state().previewBase&&api.state().previewBase.width===64);emit('resetBtn','click');
+ element('lut').value='None';emit('lut','change');
+ await sleep(50);api.renderPreviewCanvas();
+ const cv=element('previewCanvas');const before=Array.from(cv.getContext('2d').getImageData(10,10,1,1).data);
+ assert.equal(api.currentRecipe().lut,'None');
+ element('lut').value='Fire';emit('lut','input');emit('lut','change');
+ await sleep(50);api.renderPreviewCanvas();
+ assert.equal(api.currentRecipe().lut,'Fire','recipe must carry the LUT chosen in the panel');
+ const after=Array.from(cv.getContext('2d').getImageData(10,10,1,1).data);
+ const fire=Luts.get('Fire');
+ const expect=(px)=>{const y=Math.round((299*px[0]+587*px[1]+114*px[2])/1000);return [fire[y*3],fire[y*3+1],fire[y*3+2]];};
+ assert.notDeepEqual(after.slice(0,3),before.slice(0,3),'preview pixels must change when a LUT is selected');
+ assert.deepEqual(after.slice(0,3),expect(before),'preview must show the Fire LUT of the unadjusted pixel');
+ element('format').value='PNG';await api.applyPipeline();await waitFor(()=>!api.state().applyRunning);
+ assert.notEqual(target.file.fsName,p);
+ const im=await sharp(target.file.fsName).raw().toBuffer({resolveWithObject:true});
+ const got=[...im.data.subarray(0,3)];
+ assert.deepEqual(got,expect([200,100,50]),'Apply output must use the Fire LUT: '+got);
+ const rec=JSON.parse(fs.readFileSync(target.file.fsName+'.json','utf8'));assert.equal(rec.recipe.lut,'Fire');
+});
 await test('Blob decoder revokes transient URLs; decode cache may keep ≤2',async()=>{await sleep(150);assert(blobs.size<=2,'leaked blobs='+blobs.size);});
 assert.deepEqual(errors,[]);console.log('\n'+n+' integration simulations passed (real Canvas pixels; mocked Adobe host).');
 api.stop();fs.rmSync(out,{recursive:true,force:true});process.exit(0);

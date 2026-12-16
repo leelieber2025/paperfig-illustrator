@@ -591,7 +591,6 @@ html, body {
 .tab-pane::-webkit-scrollbar-thumb { background: #8d8d8d; }
 .tab-pane::-webkit-scrollbar:horizontal,
 .batch-list::-webkit-scrollbar:horizontal,
-.fiji-gate::-webkit-scrollbar:horizontal,
 .pf-dd-menu::-webkit-scrollbar:horizontal { height: 0; }
 .tab-tools::-webkit-scrollbar:vertical { width: 0; }
 .tab-pane.active {
@@ -677,49 +676,6 @@ html, body {
 .preview-stage.pick-mode.panning,
 .preview-stage.hand-pan.pick-mode.panning { cursor: grabbing; }
 
-/* First-run Fiji setup gate */
-.fiji-gate {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 1000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 16px 10px;
-  background: rgba(0, 0, 0, 0.72);
-  overflow-y: scroll;
-}
-.fiji-gate.hidden,
-.fiji-gate[hidden] { display: none !important; }
-.fiji-gate-card {
-  width: min(420px, 100%);
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
-}
-.fiji-gate-card h2 {
-  margin: 0 0 8px;
-  text-transform: none;
-  letter-spacing: 0;
-  font-size: 13px;
-  color: var(--text);
-}
-.fiji-gate-lead { margin: 0 0 6px; color: var(--muted); font-size: 11px; }
-.fiji-gate-lead.en { margin-bottom: 10px; }
-.fiji-gate-card > label { display: block; color: var(--muted); margin-bottom: 4px; }
-.fiji-gate-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-}
-.fiji-gate-actions button { width: 100%; }
 
 .marquee-mode-row button { flex: 1; }
 .marquee-mode-row button.primary,

@@ -8,6 +8,12 @@
 
   var MAX_FILE_BYTES = 1024 * 1024 * 1024; /* 1 GB */
   var WORKER_TIMEOUT_MS = 10000;
+  /* Decode jobs get 10 s plus 1 s per 10 MB of file data, so large TIFFs are not mistaken for a hung worker. */
+  var WORKER_TIMEOUT_PER_BYTES = 10 * 1024 * 1024;
+  function workerTimeoutFor(payload) {
+    var n = payload && payload.bytes && payload.bytes.byteLength ? payload.bytes.byteLength : 0;
+    return WORKER_TIMEOUT_MS + Math.ceil(n / WORKER_TIMEOUT_PER_BYTES) * 1000;
+  }
 
   var nodeRequire = (typeof window !== 'undefined' && window.require) ||
     (root && typeof root.require === 'function' && root.require) ||
@@ -28,7 +34,7 @@
     if (typeof window !== 'undefined' && window.__adobe_cep__ && path) {
       try {
         var ext = window.__adobe_cep__.getSystemPath('extension');
-        if (ext) { return path.join(ext.replace(/^file:\/\//i, ''), 'client'); }
+        if (ext) { return path.join(normalizeFsPath(ext), 'client'); }
       } catch (ignore) {}
     }
     if (typeof document !== 'undefined' && document.location && document.location.pathname && path) {
@@ -37,6 +43,16 @@
       return path.dirname(p);
     }
     return '';
+  }
+
+  /* CEP returns file:///C:/... or file:///Users/...; fs needs a plain path. */
+  function normalizeFsPath(p) {
+    var s = String(p || '');
+    try { s = decodeURI(s); } catch (ignore) {}
+    s = s.replace(/^file:\/\//i, '');
+    if (/^localhost\//i.test(s)) { s = s.slice('localhost'.length); }
+    if (/^\/[A-Za-z]:[\\/]/.test(s)) { s = s.slice(1); }
+    return s;
   }
 
   function configure(opts) {
@@ -103,12 +119,21 @@
     return new Promise(function (resolve, reject) {
       var id = ++st.nextId;
       payload.id = id;
+      var isInit = payload.cmd === 'init';
       var timer = setTimeout(function () {
         delete st.pending[id];
-        workerDisabled = true;
-        terminate();
+        if (isInit) {
+          /* Worker never started: stop trying it for this session. */
+          workerDisabled = true;
+          terminate();
+          reject(new Error('TIFF worker timed out'));
+          return;
+        }
+        /* A slow decode is not a broken worker: decode this job on the main
+         * thread, drop the busy worker, and start a fresh one for the next job. */
+        if (workerState === st) { terminate(); } else { try { st.worker.terminate(); } catch (ignoreT) {} }
         reject(new Error('TIFF worker timed out'));
-      }, WORKER_TIMEOUT_MS);
+      }, isInit ? WORKER_TIMEOUT_MS : workerTimeoutFor(payload));
       st.pending[id] = {
         resolve: resolve,
         reject: reject,

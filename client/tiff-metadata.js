@@ -174,10 +174,10 @@
         if (spp > 1 && sizeC === spp) {
           /* Packed RGB channel in OME-TIFF: expand names per sample */
           for (var s = 0; s < spp; s += 1) {
-            names.push((ca.Name || ca.ID || 'C') + (spp > 1 ? '-' + (s + 1) : ''));
+            names.push(ca.Name ? ca.Name + '-' + (s + 1) : ('C' + (names.length + 1)));
           }
         } else {
-          names.push(ca.Name || ca.ID || ('C' + (names.length + 1)));
+          names.push(ca.Name || ('C' + (names.length + 1)));
         }
       }
       while (names.length < sizeC) { names.push('C' + (names.length + 1)); }

@@ -8,12 +8,14 @@
 - Enabled named ImageJ/Fiji lookup tables (`Grays`, `Fire`, `Ice`, `Spectrum`, `Glasbey`) in both live preview and Apply.
 - Replaced soft blur and sharpen with ImageJ-compatible separable Gaussian Blur (σ = 0.8) and Unsharp Mask (radius = 1, weight = 0.40). Note: existing presets with soft blur or sharpen enabled will produce ImageJ-aligned results rather than the previous 3×3 box filter.
 - Removed Fiji setup UI, first-run Fiji gate modal, `fiji-bridge.js`, `raw-service.groovy`, and `macros/*.ijm`; legacy `fijiPath` settings are cleaned up automatically on load.
+- Fixed named LUTs having no effect: the LUT chosen in the panel is now passed to the live preview, Apply, and batch processing. The Worker decode timeout now grows with file size, and a slow decode no longer disables the Worker for the rest of the session. OME-TIFF channels without a `Name` are labelled C1, C2, and so on instead of their OME ID. Also removed leftover Fiji wording and styles.
 - 彻底移除 Fiji / Java / Bio-Formats 外部依赖，PaperFig 现在完全在 Illustrator CEP 面板内独立运行，无需安装或配置任何外部软件。
 - 内置纯 JS + WebAssembly TIFF 解码器（vendored `tiff-wasm` 0.2.1 lite），优先在 Blob Web Worker 中解码并在不可用时自动回退主线程。支持无压缩、LZW、Deflate、PackBits、JPEG、predictor、tiled、planar、BigTIFF、8/16 位灰度及 RGB/RGBA、压缩 OME-TIFF（含单文件多 series）、ImageJ hyperstack 及无标签多页 Z 堆栈。
 - RGB 工作流现可直接读取 16 位 TIFF，并按 ImageJ 显示范围规则（`min=`/`max=` 元数据或逐通道最小/最大值）映射为 8 位显示。
 - 启用命名 LUT（`Grays`、`Fire`、`Ice`、`Spectrum`、`Glasbey`），在面板预览与 Apply 中均实时生效。
 - 柔化模糊与锐化升级为与 ImageJ 一致的可分离高斯模糊（σ = 0.8）与 Unsharp Mask（radius = 1, weight = 0.40）。注意：旧预设中若勾选了柔化模糊或锐化，效果将对齐 ImageJ 而与旧版 3×3 均值滤波略有差异。
 - 移除 Fiji 设置面板、首次配置弹窗、`fiji-bridge.js`、`raw-service.groovy` 及 `macros/*.ijm`；升级后自动清理旧设置中的 `fijiPath`。
+- 修复在面板中选择命名 LUT 后不起作用的问题：所选 LUT 现在会传入实时预览、Apply 和批量处理。Worker 解码超时时间改为随文件大小增加，某次解码较慢也不会让本次会话之后都停用 Worker。没有 `Name` 的 OME-TIFF 通道改为显示 C1、C2 等，而不再显示 OME ID。另外清理了遗留的 Fiji 字样和样式。
 
 ## 1.3.3
 

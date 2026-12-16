@@ -571,7 +571,7 @@ function exportSelectedBitmapTemp(requestedFormat, dpi) {
                 typename: item.typename,
                 bitmapCount: sciBitmapCollectBitmaps(selection, false, []).length,
                 requestedFormat: String(requestedFormat || "TIFF").toUpperCase(),
-                note: "Using linked source; Fiji/Bio-Formats will handle conversion."
+                note: "Using linked source; the built-in decoder will handle conversion."
             });
         }
 

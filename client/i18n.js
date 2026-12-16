@@ -1528,7 +1528,7 @@
   }
 
 
-  /* Map English messages from jsx / fiji-bridge / raw-bridge to t() keys. */
+  /* Map English messages from jsx / decoder / raw-bridge to t() keys. */
   var ERROR_PATTERNS = [
     { re: /^No bitmap in selection/i, key: 'errNoBitmapFriendly' },
     { re: /^Select a linked or embedded image/i, key: 'errSelectLinkedOrGroup' },
@@ -1606,8 +1606,7 @@
     'rotatedAi', 'rotatingAi', 'flippedAi', 'flippingAi', 'busyRotate', 'busyFlip',
     'pickCancelled', 'pickBlackNotice', 'pickWhiteNotice', 'straightenLineNotice',
     'straightenLineCancelled', 'straightenLineTooShort', 'straightenLineDone',
-    'presetSaved', 'presetLoaded', 'presetDeleted', 'notConfigured', 'fijiConfiguredUntested',
-    'fijiConnected', 'selectionRefreshed', 'autoLevelsDone'
+    'presetSaved', 'presetLoaded', 'presetDeleted', 'notConfigured', 'selectionRefreshed', 'autoLevelsDone'
   ];
 
   function templateToRegex(template) {

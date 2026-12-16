@@ -177,7 +177,7 @@
   var panelPreviewCacheBytes = 0;
   var panelPreviewCache = null; /* compat alias: last hit entry */
   var panelProxyToken = 0;
-  var panelProxyRunning = false; /* busy for capture OR Fiji proxy */
+  var panelProxyRunning = false; /* busy for capture OR panel proxy */
 
   function byId(id) { return document.getElementById(id); }
 
@@ -1296,7 +1296,7 @@
 
   /*
    * 0.2.8: Canvas pipeline (preview + Apply, no Fiji) for formats Canvas Image can decode.
-   * JPG/JPEG/PNG/GIF/BMP. TIFF / Bio-Formats / undecodable → Fiji only.
+   * JPG/JPEG/PNG/GIF/BMP. TIFF uses the built-in decoder.
    */
   function isCanvasPipelineSource(filePath) {
     return isBrowserSimpleMime(mimeForPath(filePath));
@@ -1629,7 +1629,7 @@
    * Shared Canvas pixel pipeline (0.9.0) — same order as Apply:
    *   per-channel Low/High (+ keep / recolor) → color balance → grayscale →
    *   global tone (Low/High overrides B/C) → invert → soft blur → sharpen.
-   * LUT is Fiji-only (skipped on Canvas path). Mutates imgData in place.
+   * LUT (named lookup table) runs last. Mutates imgData in place.
    */
   function applyPixelOpsToImageData(imgData, opts) {
     var gains;
@@ -1735,7 +1735,8 @@
       grayscale: !!(byId('grayscale') && byId('grayscale').checked),
       invert: !!(byId('invert') && byId('invert').checked),
       softBlur: !!(byId('softBlur') && byId('softBlur').checked),
-      sharpen: !!(byId('sharpen') && byId('sharpen').checked)
+      sharpen: !!(byId('sharpen') && byId('sharpen').checked),
+      lut: byId('lut') ? byId('lut').value : 'None'
     };
   }
 
@@ -3894,7 +3895,7 @@
 
   function runArtboardPreview(options) { return workflowApply(true); }
 
-  /* Build adjustment opts shared by Canvas Apply / Fiji Apply / artboard preview. */
+  /* Build adjustment opts shared by Canvas Apply / artboard preview. */
   function buildAdjustmentOpts(extra) {
     var m;
     saveSettings();var opts=currentRecipe();
@@ -3913,7 +3914,7 @@
 
   /*
    * Canvas Apply (0.2.8): JPG/PNG/GIF/BMP — same pixel pipeline as panel preview, write file, relink.
-   * No Fiji. LUT skipped (Fiji-only). Live rotate/flip already on the item (UI zeros).
+   * No external engine. Live rotate/flip already on the item (UI zeros).
    */
   function applyPipelineCanvas(exportedPath, opts) {
     var outPath;
