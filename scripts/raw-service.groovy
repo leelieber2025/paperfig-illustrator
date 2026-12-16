@@ -1,4 +1,5 @@
-// PaperFig for Illustrator 0.8.2. Executed with Fiji --ij2 --headless --run.
+// PaperFig for Illustrator. Executed by net.imagej.Main --ij2 --headless --run.
+// Jaunch starts that Main through Fiji's bundled Java. Legacy ImageJ-* passes the same flags.
 // Inbox directory comes from the PAPERFIG_INBOX environment variable (set by raw-bridge.js).
 import groovy.json.JsonSlurper
 import groovy.json.JsonOutput

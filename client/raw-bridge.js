@@ -67,9 +67,16 @@
          * would interpolate "$" in the temp path). */
         fs.writeFileSync(script, code, 'utf8');
         var exe = root.SciBitmapFiji.resolveExecutable(getFiji());
-        /* 1.2.9: Jaunch (fiji-*) launchers need plain --headless --run; legacy ImageJ-* keep --ij2. */
-        var args = root.SciBitmapFiji.launcherArgs ? root.SciBitmapFiji.launcherArgs(exe, 'script', script) : ['--ij2', '--headless', '--console', '--run', script];
-        var proc = cp.spawn(exe, args,
+        /* 1.3.1: Jaunch --run does not execute Groovy. launchSpec starts bundled
+         * Java with ClassLauncher. Legacy ImageJ-* keep --ij2 --headless --console --run. */
+        var spec;
+        if (root.SciBitmapFiji.launchSpec) {
+          spec = root.SciBitmapFiji.launchSpec(exe, 'script', script);
+        } else {
+          var legacyArgs = root.SciBitmapFiji.launcherArgs ? root.SciBitmapFiji.launcherArgs(exe, 'script', script) : ['--ij2', '--headless', '--console', '--run', script];
+          spec = { command: exe, args: legacyArgs };
+        }
+        var proc = cp.spawn(spec.command, spec.args,
           { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, { PAPERFIG_INBOX: dir }) });
         service = { dir: dir, proc: proc, dead: false, log: '' };
         var own = service;
