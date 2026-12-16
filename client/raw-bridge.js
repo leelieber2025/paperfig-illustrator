@@ -81,7 +81,7 @@
         }
         var proc = cp.spawn(spec.command, spec.args,
           { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, spec.env || {}, { PAPERFIG_INBOX: dir }) });
-        service = { dir: dir, proc: proc, dead: false, log: '' };
+        service = { dir: dir, proc: proc, dead: false, log: '', command: spec.command, exe: exe };
         var own = service;
         function log(b) { own.log = (own.log + b.toString()).slice(-12000); }
         proc.stdout.on('data', log);
@@ -165,12 +165,22 @@
                 })
                 .catch(function (decodeErr) { finish(decodeErr); });
             }
+            /* 1.3.3: a Java too old for this Fiji gets the same clear error as macros,
+             * not a retry. */
+            var javaErr = own.dead && root.SciBitmapFiji && root.SciBitmapFiji.javaVersionError ?
+              root.SciBitmapFiji.javaVersionError(own.log, own.command, own.exe) : null;
+            if (javaErr) {
+              try { fs.unlinkSync(requestPath); } catch (ignoreJ) {}
+              throw javaErr;
+            }
             /* Request never consumed and service went away (idle exit race): retry on a fresh service. */
             if (stopping(own) && fs.existsSync(requestPath)) {
               try { fs.unlinkSync(requestPath); } catch (ignore) {}
               return finish({ retry: true });
             }
-            if (own.dead) { throw new Error('Fiji service exited: ' + own.log); }
+            if (own.dead) {
+              throw new Error('Fiji service exited: ' + (root.SciBitmapFiji && root.SciBitmapFiji.outputText ? root.SciBitmapFiji.outputText(own.log, '') : own.log));
+            }
             if (Date.now() - began > JOB_TIMEOUT_MS) {
               try { fs.unlinkSync(requestPath); } catch (ignoreReq) {}
               own.dead = true;

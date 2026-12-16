@@ -1,5 +1,20 @@
 # Changelog / 变更记录
 
+## 1.3.3
+
+- TIFF and raw jobs work with the current Fiji download for Windows, which has only the Jaunch launcher (`fiji-windows-x64.exe`) and Java 21. With 1.3.2, every macro there ended with "no success marker, exit 0". That Fiji starts and exits 0 on `fiji-windows-x64.exe --headless <macro>` without running the macro.
+- On the Jaunch launcher, macros now start Fiji's own Java directly, the way Jaunch does: Fiji's `-D` settings, its `--add-opens` list, its memory setting, and `net.imagej.Main --headless -macro <macro> <argument>`. Fiji's output and exit code come back, so a failing macro shows its own message.
+- If a launch method does not run the macro, PaperFig tries the next one: Fiji's Java with `-batch`, the launcher with `-batch`, the launcher with `--headless`, then `ImageJ-win64.exe` when it sits next to the launcher. `ImageJ-win64.exe` uses `--headless --console -macro`, then `-batch`. The method that works is remembered for each Fiji install and checked again after Fiji is updated. **Test connection** always checks again. A macro that fails on its own is reported once, not retried with every method.
+- On Jaunch, the raw Bio-Formats service starts without `--ij2`, which the current Fiji rejects there.
+- When no method runs a macro, the error lists the methods tried and the supported Fiji range. When the Java found is too old for that Fiji (for example Java 8 with a Fiji that needs Java 21), the error names the Java version to use. Plugin override notices and JVM option warnings are left out of error text. These errors are in Chinese in the Chinese interface.
+- Tested on Windows: Fiji from July 2023 and December 2024 (`ImageJ-win64.exe`, Java 8); Fiji from May 2025 and the current stable (both launchers, Java 8); Fiji Latest (Jaunch, Java 21); and Fiji Latest without Java, with `JAVA_HOME` set to Java 21. Chinese temporary folders and Chinese TIFF paths work on Java 8.
+- Windows 上当前下载的 Fiji 只有 Jaunch 启动器（`fiji-windows-x64.exe`）和 Java 21，现在 TIFF 和原始数据任务都能用了。1.3.2 在这个 Fiji 上每个宏都报"没有成功标记，退出码 0"：它收到 `fiji-windows-x64.exe --headless <宏>` 后启动又以 0 退出，宏根本没执行。
+- 在 Jaunch 启动器上，宏现在像 Jaunch 一样直接启动 Fiji 自带的 Java：带上 Fiji 的 `-D` 设置、`--add-opens` 列表和内存设置，运行 `net.imagej.Main --headless -macro <宏> <参数>`。Fiji 的输出和退出码都能拿到，宏失败时显示宏自己的提示。
+- 某种启动方式没有执行宏时，PaperFig 会换下一种：Fiji 的 Java 加 `-batch`、启动器加 `-batch`、启动器加 `--headless`，同目录有 `ImageJ-win64.exe` 时最后用它。`ImageJ-win64.exe` 先用 `--headless --console -macro`，再用 `-batch`。能用的方式按每个 Fiji 安装记住，Fiji 更新后会重新检查。**测试连接** 每次都重新检查。宏自身失败时只报告一次，不会把每种方式都试一遍。
+- Jaunch 上的原始 Bio-Formats 服务启动时不再带 `--ij2`，当前 Fiji 在这里不接受它。
+- 所有方式都运行不了宏时，报错会列出试过的方式和支持的 Fiji 范围。找到的 Java 对这个 Fiji 太旧时（比如用 Java 8 运行需要 Java 21 的 Fiji），报错会写明该用哪个 Java 版本。插件覆盖提示和 JVM 参数警告不再出现在报错里。中文界面下这些报错显示为中文。
+- 已在 Windows 上测试：2023 年 7 月和 2024 年 12 月的 Fiji（`ImageJ-win64.exe`，Java 8）；2025 年 5 月的 Fiji 和当前 stable（两个启动器，Java 8）；Fiji Latest（Jaunch，Java 21）；不带 Java 的 Fiji Latest 加上指向 Java 21 的 `JAVA_HOME`。在 Java 8 上，中文临时目录和中文 TIFF 路径都能用。
+
 ## 1.3.2
 
 - On Fiji's Jaunch launcher, the raw Bio-Formats service now gets the same `-D` settings Jaunch passes: `imagej.dir`, `ij.dir`, `fiji.dir`, `plugins.dir`, the native library folder, and the rest. Fiji is found even though the service runs in a temporary folder.

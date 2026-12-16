@@ -154,7 +154,11 @@ Formats: PNG, JPEG, or uncompressed RGBA8 TIFF. DPI is print metadata, not spati
 
 **Fiji setup (Settings tab):** path to the executable or the app folder, then **Detect** or **Test connection**. Install Bio-Formats in Fiji when a file needs it. Ordinary RGB JPG/PNG and many simple TIFFs do not need Fiji.
 
+**Supported Fiji (Windows):** Fiji from July 2023 onward, with either launcher: `ImageJ-win64.exe` (Java 8) or `fiji-windows-x64.exe` (Jaunch, with its bundled Java 8 or 21). A Fiji without bundled Java needs `JAVA_HOME` set to the Java that Fiji needs; current Fiji needs Java 21. The first time, PaperFig finds a launch method that works with your Fiji and remembers it. **Test connection** checks again. Older Fiji that still has `ImageJ-win64.exe` usually works but is not tested. macOS and Linux use the same order but are not tested.
+
 **Fiji 设置（设置页）：** 填写可执行文件或应用目录，然后点 **检测** 或 **测试连接**。需要时在 Fiji 里安装 Bio-Formats。普通 RGB JPG/PNG 和许多简单 TIFF 不必配置 Fiji。
+
+**支持的 Fiji（Windows）：** 2023 年 7 月及以后的 Fiji，两种启动器都可以：`ImageJ-win64.exe`（Java 8），或 `fiji-windows-x64.exe`（Jaunch，用自带的 Java 8 或 21）。不带 Java 的 Fiji 需要把 `JAVA_HOME` 设为该 Fiji 要求的 Java，当前 Fiji 要求 Java 21。第一次使用时，PaperFig 会找出适合你这个 Fiji 的启动方式并记住；**测试连接** 会重新检查。仍带 `ImageJ-win64.exe` 的更老 Fiji 一般也能用，但没有测试。macOS 和 Linux 用同样的顺序，但没有测试。
 
 ## 10. Notes / 说明
 

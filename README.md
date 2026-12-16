@@ -78,6 +78,8 @@ Restart Illustrator. **Window → Extensions** or **Extensions (Legacy) → Pape
 
 The panel opens on **Scale**. Raw and Export are hidden by default; enable either under **Settings → Advanced features**. Fiji is optional: PaperFig asks for its path only when a file needs it, and the path can also be set under **Settings → Fiji setup**.
 
+Fiji for Windows from July 2023 onward works with either launcher, `ImageJ-win64.exe` or `fiji-windows-x64.exe`; a Fiji without bundled Java needs `JAVA_HOME` (Java 21 for current Fiji). Details: [`HOWTO.md`](HOWTO.md).
+
 Usage: [`HOWTO.md`](HOWTO.md). Module notes: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ```bash
@@ -119,6 +121,8 @@ PaperFig 在面板里调节已置入的位图，并写出 **8 位展示图** 用
 重启 Illustrator。**窗口 → 扩展** 或 **扩展（旧版）→ PaperFig for Illustrator**。页脚显示已安装包的版本。
 
 面板默认进入 **标尺**。**原始** 和 **导出** 默认隐藏，可在 **设置 → 高级功能** 打开。Fiji 可选，需要时在 **设置 → Fiji 设置** 配置。
+
+支持 2023 年 7 月及以后的 Windows 版 Fiji，`ImageJ-win64.exe` 和 `fiji-windows-x64.exe` 两种启动器都可以；不带 Java 的 Fiji 需要设置 `JAVA_HOME`（当前 Fiji 要求 Java 21）。详见 [`HOWTO.md`](HOWTO.md)。
 
 用法见 [`HOWTO.md`](HOWTO.md)。
 

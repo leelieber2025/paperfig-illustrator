@@ -28,11 +28,11 @@ const root=path.resolve(__dirname,'..'),context={console,setTimeout,clearTimeout
   assert.notEqual(seen[0].command,jaunch);
   assert.equal(seen[0].args[0],'-Djava.awt.headless=true');
   assert(seen[0].args.some(a=>/^-Dimagej\.dir=/.test(a)));
-  assert.deepEqual(seen[0].args.slice(seen[0].args.indexOf('-cp')+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run',seen[0].args[seen[0].args.length-1]]);
+  assert.deepEqual(seen[0].args.slice(seen[0].args.indexOf('-cp')+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--headless','--run',seen[0].args[seen[0].args.length-1]]);
   assert(!seen[0].args.includes('-macro')&&!seen[0].args.includes('--console')&&!seen[0].args.includes('-batch'));
   assert.ok(String(seen[0].args[seen[0].args.indexOf('--run')+1]).endsWith('engine.groovy'));
   assert.ok(seen[0].env.PAPERFIG_INBOX);
-  console.log('PASS Jaunch raw service starts bundled Java with ClassLauncher --ij2 --headless --run');
+  console.log('PASS Jaunch raw service starts bundled Java with ClassLauncher --headless --run (no --ij2)');
   return boot(legacy);
  }).then(seen=>{
   assert(seen.length>=1,'legacy spawn expected');

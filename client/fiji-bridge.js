@@ -61,10 +61,10 @@
     return archOrder(['fiji-linux-x64', 'fiji-linux-arm64']).concat(['ImageJ-linux64', 'ImageJ-linux32', 'ImageJ']);
   }
 
-  /* Jaunch (fiji-<os>-<arch>) is not the legacy ImageJ-* launcher.
-   * On current Fiji, `-macro` is read as a macro filename (macros\-macro) and the
-   * macro aborts. `--run` on the Jaunch executable does not run a Groovy script.
-   * Pass the macro path itself. Groovy goes through bundled Java (launchSpec). */
+  /* Jaunch (fiji-<os>-<arch>) is not the legacy ImageJ-* launcher. On Fiji 2025
+   * stable, `-macro` is read as a macro filename (macros\-macro) and the macro aborts;
+   * on Fiji Latest, `--headless <macro>` runs nothing. `--run` on the Jaunch executable
+   * does not run a Groovy script. See macroModes() and launchSpec(). */
   function isJaunchLauncher(executable) {
     return /^fiji-(windows|macos|linux)/i.test(String(executable || '').split(/[\\/]/).pop());
   }
@@ -77,9 +77,9 @@
       }
       return ['--ij2', '--headless', '--console', '--run', file];
     }
-    /* Legacy ImageJ-* still prints macro output with --console -macro.
-     * Jaunch takes `--headless <macro> [argument]` and does not accept -macro. */
-    return jaunch ? ['--headless', file] : ['--headless', '--console', '-macro', file];
+    /* Legacy ImageJ-* prints macro output with --console -macro. On the Jaunch
+     * exe, -batch is the form most builds accept (runMacro picks a mode per install). */
+    return jaunch ? ['-batch', file] : ['--headless', '--console', '-macro', file];
   }
 
   /* An ImageJ macro string expression for any text. Fiji on Java 8 reads a .ijm
@@ -156,10 +156,17 @@
     return tmp;
   }
 
+  /* Plugin-override notices and the JDK_JAVA_OPTIONS echo bury the real error. */
+  function quiet(text) {
+    return String(text || '')
+      .replace(/^[ \t]*(\[INFO\] Overriding |NOTE: Picked up JDK_JAVA_OPTIONS|Picked up JDK_JAVA_OPTIONS|OpenJDK 64-Bit Server VM warning: (ignoring option PermSize|Using incremental CMS)).*(\r?\n|$)/gm, '')
+      .replace(/^\s+|\s+$/g, '');
+  }
+
   function outputText(stdout, stderr) {
     var parts = [];
-    var a = String(stdout || '').replace(/^\s+|\s+$/g, '');
-    var b = String(stderr || '').replace(/^\s+|\s+$/g, '');
+    var a = quiet(stdout);
+    var b = quiet(stderr);
     if (a) { parts.push(a); }
     if (b) { parts.push(b); }
     return parts.join('\n');
@@ -379,56 +386,155 @@
     ].join(path.delimiter);
   }
 
+  /* Java heap for a direct Java start. Jaunch and the ImageJ launcher take it from
+   * the Fiji memory setting (Edit > Options > Memory), else 75% of RAM. */
+  function heapOption(home) {
+    var files = [path.join(home, 'config', 'jaunch', 'fiji.cfg'), path.join(home, 'fiji.cfg'), path.join(home, 'ImageJ.cfg')];
+    var i;
+    var text;
+    var m;
+    var mb;
+    for (i = 0; i < files.length; i += 1) {
+      try { text = fs.readFileSync(files[i], 'utf8'); } catch (ignore) { continue; }
+      m = /^\s*max-heap\s*=\s*['"]?(\d+)\s*([kmgtKMGT%]?)/m.exec(text) || /-Xmx(\d+)([kmgtKMGT]?)/.exec(text);
+      if (m) {
+        if (m[2] === '%') {
+          if (os && os.totalmem) { return '-Xmx' + Math.max(256, Math.floor(os.totalmem() / 1048576 * Number(m[1]) / 100)) + 'm'; }
+          continue;
+        }
+        return '-Xmx' + m[1] + (m[2] ? m[2].toLowerCase() : 'm');
+      }
+    }
+    if (!os || !os.totalmem) { return ''; }
+    mb = Math.floor(os.totalmem() / 1048576 * 0.75);
+    return mb > 256 ? '-Xmx' + mb + 'm' : '';
+  }
+
+  /* org.scijava.launcher.ClassLauncher (app-launcher jar) ships with Jaunch-era Fiji.
+   * A tree that has ImageJ jars but no app-launcher starts net.imagej.Main directly. */
+  function hasClassLauncher(home) {
+    var names;
+    try { names = fs.readdirSync(path.join(home, 'jars')); } catch (ignore) { return true; }
+    if (names.some(function (n) { return /^app-launcher-.*\.jar$/i.test(n); })) { return true; }
+    return !names.some(function (n) { return /^imagej-2.*\.jar$/i.test(n); });
+  }
+
+  /* Start Fiji's own Java the way Jaunch does: its -D settings, the add-opens list
+   * (JDK_JAVA_OPTIONS; Java 8 ignores it), the jars class path, then net.imagej.Main.
+   * Without the add-opens, Java 21 stops with "No _hooks field found in ij.IJ". */
+  function javaSpec(resolved, tail) {
+    var home = fijiInstallRoot(resolved);
+    var jarsStat = exists(path.join(home, 'jars'));
+    var java;
+    var libDir;
+    var heap;
+    var args;
+    if (!jarsStat || !jarsStat.isDirectory()) {
+      throw new Error('Fiji jars folder was not found for ' + resolved + '.');
+    }
+    java = findJava(home);
+    if (!java.path) {
+      throw new Error('No Java was found for Fiji. Checked: ' + java.checked.join('; ') + '. Install Fiji with its bundled Java, or set JAVA_HOME.');
+    }
+    libDir = nativeLibDir(home);
+    heap = heapOption(home);
+    args = [
+      '-Djava.awt.headless=true',
+      '-Dimagej.dir=' + home,
+      '-Dij.dir=' + home,
+      '-Dfiji.dir=' + home,
+      '-Dplugins.dir=' + home,
+      '-Dscijava.app.directory=' + home,
+      '-Dfiji.executable=' + resolved,
+      '-Dij.executable=' + resolved,
+      '-Dscijava.context.strict=false',
+      '-Dpython.cachedir.skip=true'
+    ];
+    if (libDir) { args.push('-Djava.library.path=' + libDir, '-Djna.library.path=' + libDir); }
+    if (heap) { args.push(heap); }
+    args.push('-cp', wildcardClasspath(home));
+    if (hasClassLauncher(home)) { args.push('org.scijava.launcher.ClassLauncher'); }
+    args.push('net.imagej.Main');
+    return {
+      command: java.path,
+      args: args.concat(tail),
+      env: { JDK_JAVA_OPTIONS: jdkJavaOptions() }
+    };
+  }
+
+  /* ImageJ-win64.exe next to a Jaunch launcher (Fiji 2025 stable ships both). */
+  function siblingLegacy(resolved) {
+    var dir = path.dirname(resolved);
+    var names = process.platform === 'win32' ? ['ImageJ-win64.exe'] :
+      (process.platform === 'darwin' ? ['ImageJ-macosx'] : ['ImageJ-linux64']);
+    var i;
+    var st;
+    for (i = 0; i < names.length; i += 1) {
+      st = exists(path.join(dir, names[i]));
+      if (st && st.isFile()) { return path.join(dir, names[i]); }
+    }
+    return '';
+  }
+
+  /* 1.3.3: Fiji releases disagree on which command line runs a macro.
+   *   ImageJ-win64 (all builds):   --headless --console -macro <m> <arg>   and  -batch <m> <arg>
+   *   Jaunch on Fiji 2025 stable:  --headless <m>  and  -batch <m>   (-macro exits 1)
+   *   Jaunch on Fiji Latest (Java 21): --headless <m> exits 0 without running the macro
+   *     (the 1.3.2 failure); -batch <m> works.
+   *   Fiji's Java + net.imagej.Main --headless -macro <m> <arg>: every Jaunch build tested,
+   *     with console output and a real exit code.
+   * So PaperFig tries the modes below in order, keeps the first one whose macro wrote
+   * the success marker, and remembers it per Fiji install. */
+  var MACRO_MODE_LABELS = {
+    'java-macro': 'Fiji Java --headless -macro',
+    'java-batch': 'Fiji Java -batch',
+    'jaunch-batch': 'launcher -batch',
+    'jaunch-headless': 'launcher --headless',
+    'legacy-macro': 'launcher --headless --console -macro',
+    'legacy-batch': 'launcher -batch',
+    'sibling-legacy': 'ImageJ launcher --headless --console -macro'
+  };
+
+  function macroModes(executable) {
+    var resolved = path.resolve(String(executable || ''));
+    var modes = [];
+    var jars;
+    if (!isJaunchLauncher(resolved)) { return ['legacy-macro', 'legacy-batch']; }
+    jars = exists(path.join(fijiInstallRoot(resolved), 'jars'));
+    if (jars && jars.isDirectory()) { modes.push('java-macro', 'java-batch'); }
+    modes.push('jaunch-batch', 'jaunch-headless');
+    if (siblingLegacy(resolved)) { modes.push('sibling-legacy'); }
+    return modes;
+  }
+
+  function macroSpec(executable, mode, file) {
+    var resolved = path.resolve(String(executable || ''));
+    switch (mode) {
+      case 'java-macro': return javaSpec(resolved, ['--headless', '-macro', file]);
+      case 'java-batch': return javaSpec(resolved, ['-batch', file]);
+      case 'jaunch-batch': return { command: resolved, args: ['-batch', file] };
+      case 'jaunch-headless': return { command: resolved, args: ['--headless', file] };
+      case 'legacy-macro': return { command: resolved, args: ['--headless', '--console', '-macro', file] };
+      case 'legacy-batch': return { command: resolved, args: ['-batch', file] };
+      case 'sibling-legacy': return { command: siblingLegacy(resolved), args: ['--headless', '--console', '-macro', file] };
+      default: throw new Error('Unknown Fiji macro mode: ' + mode);
+    }
+  }
+
   /* How to start a macro or the raw Groovy service for this executable.
-   * Jaunch macros: the Jaunch exe, `--headless <macro>`.
-   * Jaunch Groovy: Fiji's Java + ClassLauncher + net.imagej.Main --ij2 --headless --run,
-   *   with the -D settings Jaunch passes (imagej.dir, ij.dir, plugins.dir, ...), so the
-   *   service finds Fiji even though it runs in a temp folder.
-   *   `--run` on fiji-windows-x64.exe itself exits 1 and does not run the script.
-   * Legacy ImageJ-*: the executable, with --console, and -macro or --ij2 --run. */
+   * Macros: the remembered (or first) mode from macroModes().
+   * Jaunch Groovy: Fiji's Java + net.imagej.Main --headless --run. Fiji Latest
+   *   rejects --ij2 / --console there, and --run on the Jaunch exe does not run the script.
+   * Legacy ImageJ-*: the executable with --ij2 --headless --console --run. */
   function launchSpec(executable, mode, file) {
     var resolved = path.resolve(String(executable || ''));
-    var home;
-    var java;
-    var jarsStat;
-    var libDir;
-    var args;
-    if (mode === 'script' && isJaunchLauncher(resolved)) {
-      home = fijiInstallRoot(resolved);
-      jarsStat = exists(path.join(home, 'jars'));
-      if (!jarsStat || !jarsStat.isDirectory()) {
-        throw new Error('Fiji jars folder was not found for ' + resolved + '.');
-      }
-      java = findJava(home);
-      if (!java.path) {
-        throw new Error('No Java was found for Fiji. Checked: ' + java.checked.join('; ') + '. Install Fiji with its bundled Java, or set JAVA_HOME.');
-      }
-      libDir = nativeLibDir(home);
-      args = [
-        '-Djava.awt.headless=true',
-        '-Dimagej.dir=' + home,
-        '-Dij.dir=' + home,
-        '-Dfiji.dir=' + home,
-        '-Dplugins.dir=' + home,
-        '-Dscijava.app.directory=' + home,
-        '-Dfiji.executable=' + resolved,
-        '-Dij.executable=' + resolved,
-        '-Dscijava.context.strict=false',
-        '-Dpython.cachedir.skip=true'
-      ];
-      if (libDir) { args.push('-Djava.library.path=' + libDir, '-Djna.library.path=' + libDir); }
-      return {
-        command: java.path,
-        args: args.concat([
-          '-cp', wildcardClasspath(home),
-          'org.scijava.launcher.ClassLauncher',
-          'net.imagej.Main',
-          '--ij2', '--headless', '--run', file
-        ]),
-        env: { JDK_JAVA_OPTIONS: jdkJavaOptions() }
-      };
+    var known;
+    if (mode === 'script') {
+      if (isJaunchLauncher(resolved)) { return javaSpec(resolved, ['--headless', '--run', file]); }
+      return { command: resolved, args: launcherArgs(resolved, mode, file) };
     }
-    return { command: resolved, args: launcherArgs(resolved, mode, file) };
+    known = knownMode(resolved);
+    return macroSpec(resolved, known ? known.mode : macroModes(resolved)[0], file);
   }
 
   function findInDirectory(dir) {
@@ -514,28 +620,104 @@
     return found;
   }
 
-  function runMacro(executable, macroPath, macroArgument, options) {
-    requireNode();
-    options = options || {};
-    var resolvedExecutable = resolveExecutable(executable);
-    var resolvedMacro = path.resolve(cleanPath(macroPath));
-    var macroStat = exists(resolvedMacro);
-    var rawTimeout = Number(options.timeoutMs);
-    var timeoutMs = (isFinite(rawTimeout) && rawTimeout > 0) ? rawTimeout : 120000;
-    var mode = options.script ? 'script' : 'macro';
-    /* Jaunch is a Windows GUI-subsystem exe: pipes stay empty, and the process
-     * exits 0 even when the macro fails. The marker file is the success signal. */
-    var jaunchMacro = mode === 'macro' && isJaunchLauncher(resolvedExecutable);
+  /* Remembered macro mode per Fiji install, keyed by launcher and jars folder
+   * timestamps so a Fiji update probes again. */
+  var modeMemo = {};
+  var modeProbes = {};
+  var MODE_STORE_PREFIX = 'paperfig_fiji_mode:';
+
+  function modeStore() {
+    try {
+      if (root.localStorage) { return root.localStorage; }
+      if (typeof window !== 'undefined' && window.localStorage) { return window.localStorage; }
+    } catch (ignore) {}
+    return null;
+  }
+
+  function modeKey(resolved) {
+    var st = exists(resolved);
+    var jars = exists(path.join(fijiInstallRoot(resolved), 'jars'));
+    return resolved.toLowerCase() + '|' + (st ? Math.round(st.mtimeMs || 0) + ':' + st.size : '') + '|' + (jars ? Math.round(jars.mtimeMs || 0) : '');
+  }
+
+  function knownMode(resolved) {
+    var key = modeKey(resolved);
+    var store;
+    var saved = '';
+    if (modeMemo[key]) { return modeMemo[key]; }
+    store = modeStore();
+    try { saved = store ? String(store.getItem(MODE_STORE_PREFIX + key) || '') : ''; } catch (ignore) { saved = ''; }
+    if (saved && macroModes(resolved).indexOf(saved) !== -1) {
+      modeMemo[key] = { mode: saved, verified: false };
+      return modeMemo[key];
+    }
+    return null;
+  }
+
+  function rememberMode(resolved, mode) {
+    var key = modeKey(resolved);
+    var store = modeStore();
+    modeMemo[key] = { mode: mode, verified: true };
+    try { if (store) { store.setItem(MODE_STORE_PREFIX + key, mode); } } catch (ignore) {}
+  }
+
+  function forgetMode(resolved) {
+    var key = modeKey(resolved);
+    var store = modeStore();
+    delete modeMemo[key];
+    try { if (store) { store.removeItem(MODE_STORE_PREFIX + key); } } catch (ignore) {}
+  }
+
+  function killTree(proc) {
+    try {
+      if (typeof process !== 'undefined' && process.platform === 'win32' && proc.pid) {
+        childProcess.spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true });
+        return;
+      }
+      proc.kill('SIGKILL');
+    } catch (ignore) {
+      try { proc.kill(); } catch (ignore2) {}
+    }
+  }
+
+  var CLASS_VERSION_JAVA = { 52: 8, 53: 9, 54: 10, 55: 11, 56: 12, 57: 13, 58: 14, 59: 15, 60: 16, 61: 17, 62: 18, 63: 19, 64: 20, 65: 21, 66: 22, 67: 23, 68: 24, 69: 25 };
+
+  /* "UnsupportedClassVersionError ... class file version 65.0": the Java found is
+   * older than the one this Fiji was built for (Fiji Latest needs Java 21). */
+  function recommendedJava(home) {
+    var text = '';
+    var m;
+    try { text = fs.readFileSync(path.join(home, 'config', 'jaunch', 'fiji.toml'), 'utf8'); } catch (ignore) { return 0; }
+    m = /java-version-recommended=(?:1\.)?(\d+)/.exec(text);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function javaTooOldError(text, javaPath, home) {
+    var m = /UnsupportedClassVersionError[\s\S]*?class file version (\d+)/.exec(String(text || ''));
+    var need;
+    if (!m) { return null; }
+    need = CLASS_VERSION_JAVA[Number(m[1])] || (Number(m[1]) - 44);
+    /* The first class that fails may be older than Fiji itself (the launcher jar is
+     * Java 11); Fiji's Jaunch config names the Java it was built for. */
+    need = Math.max(need, home ? recommendedJava(home) : 0);
+    return new Error('This Fiji needs Java ' + need + ' or newer, but PaperFig started ' + (javaPath || 'an older Java') +
+      '. Point JAVA_HOME at Java ' + need + ' or newer, or install Fiji with its bundled Java.');
+  }
+
+  var SUPPORTED_FIJI = 'Fiji for Windows from July 2023 onward: ImageJ-win64.exe (Java 8), or fiji-windows-x64.exe with its bundled Java 8 or 21, or a no-Java Fiji with JAVA_HOME set to Java 21.';
+
+  /* One launch of a macro copy that ends with a marker write. Always resolves with
+   * an outcome; success is the marker file (any launcher) or the marker on the
+   * console (legacy launchers). */
+  function attemptMacro(resolved, mode, source, macroArgument, options) {
     var marker = options.successMarker ? String(options.successMarker) : 'SCI_BITMAP_OK';
+    var timeoutMs = options.timeoutMs;
+    var stamp = Date.now().toString(36) + Math.random().toString(36).slice(2);
+    var workRoot;
     var copyFile = '';
     var markerFile = '';
-    var macroToRun = resolvedMacro;
     var spec;
     var args;
-
-    if (!macroStat || !macroStat.isFile()) {
-      return Promise.reject(new Error('Macro not found: ' + resolvedMacro));
-    }
 
     function cleanupTemps() {
       if (copyFile) { try { fs.unlinkSync(copyFile); } catch (ignoreCopy) {} }
@@ -543,147 +725,289 @@
     }
 
     try {
-      /* Jaunch needs a copy with the marker. Either launcher needs an ASCII macro
-       * path: a non-ASCII command-line argument is garbled on Java 8. */
-      if (jaunchMacro || !isAsciiPath(resolvedMacro)) {
-        var stamp = Date.now().toString(36) + Math.random().toString(36).slice(2);
-        var workRoot = asciiWorkRoot();
-        var source = fs.readFileSync(resolvedMacro, 'utf8');
-        copyFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.ijm');
-        if (jaunchMacro) {
-          markerFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.marker');
-          source = macroWithMarker(source, marker, markerFile);
-        }
-        fs.writeFileSync(copyFile, source, 'utf8');
-        macroToRun = copyFile;
-      }
-      spec = launchSpec(resolvedExecutable, mode, macroToRun);
+      /* The macro path goes on the command line: keep it ASCII (Java 8 garbles
+       * non-ASCII arguments on Chinese Windows). */
+      workRoot = asciiWorkRoot();
+      copyFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.ijm');
+      markerFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.marker');
+      fs.writeFileSync(copyFile, macroWithMarker(source, marker, markerFile), 'utf8');
+      spec = macroSpec(resolved, mode, copyFile);
     } catch (prepError) {
       cleanupTemps();
-      return Promise.reject(prepError);
+      return Promise.resolve({ ok: false, mode: mode, prepError: prepError, stdout: '', stderr: '', code: null });
     }
-
     args = spec.args.slice();
     if (macroArgument !== undefined && macroArgument !== null && String(macroArgument) !== '') {
       args.push(String(macroArgument));
     }
 
-    return new Promise(function (resolve, reject) {
+    return new Promise(function (resolve) {
       var stdout = '';
       var stderr = '';
-      var sawSuccessMarker = false;
       var settled = false;
       var timer;
+      var poller;
+      var graceTimer;
       var proc;
 
-      function checkChunkMarker(text) {
-        if (sawSuccessMarker) { return; }
-        if (options.successMarker) {
-          if (text.indexOf(options.successMarker) !== -1) { sawSuccessMarker = true; }
-        } else if (/SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(text)) {
-          sawSuccessMarker = true;
-        }
+      function markerHit() {
+        var body = '';
+        try { body = fs.readFileSync(markerFile, 'utf8'); } catch (ignore) { body = ''; }
+        return body.indexOf(marker) !== -1;
+      }
+
+      function finish(extra) {
+        var hit;
+        var consoleHit;
+        var out;
+        if (settled) { return; }
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(poller);
+        clearTimeout(graceTimer);
+        hit = markerHit();
+        cleanupTemps();
+        consoleHit = !isJaunchLauncher(spec.command) && /^(legacy|sibling)/.test(mode) &&
+          (stdout + '\n' + stderr).indexOf(marker) !== -1;
+        if (hit && stdout.indexOf(marker) === -1) { stdout += (stdout ? '\n' : '') + marker; }
+        out = { ok: hit || consoleHit, mode: mode, command: spec.command, home: fijiInstallRoot(resolved), stdout: stdout, stderr: stderr, code: null, signal: null };
+        Object.keys(extra || {}).forEach(function (k) { out[k] = extra[k]; });
+        resolve(out);
       }
 
       try {
         proc = childProcess.spawn(spec.command, args, {
-          cwd: options.cwd || path.dirname(resolvedMacro),
-          env: options.env || process.env,
+          cwd: options.cwd || workRoot,
+          env: spec.env ? Object.assign({}, options.env || process.env, spec.env) : (options.env || process.env),
           windowsHide: true
         });
       } catch (error) {
-        cleanupTemps();
-        reject(error);
+        finish({ spawnError: error });
         return;
       }
 
       timer = setTimeout(function () {
-        if (settled) { return; }
-        settled = true;
-        try {
-          if (typeof process !== 'undefined' && process.platform === 'win32' && proc.pid) {
-            childProcess.spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true });
-          } else {
-            proc.kill('SIGKILL');
-          }
-        } catch (ignore) {
-          try { proc.kill(); } catch (ignore2) {}
-        }
-        cleanupTemps();
-        reject(new Error('Fiji timed out after ' + timeoutMs + ' ms.'));
+        killTree(proc);
+        finish({ timedOut: true });
       }, timeoutMs);
 
-      proc.stdout.on('data', function (chunk) {
-        stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT);
-        checkChunkMarker(stdout);
-      });
-      proc.stderr.on('data', function (chunk) {
-        stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT);
-        checkChunkMarker(stderr);
-      });
+      /* A macro that wrote its marker is done. Give Fiji a moment to exit on its
+       * own, then end it, so a JVM that stays up does not hold the panel. */
+      poller = setInterval(function () {
+        if (settled || graceTimer || !exists(markerFile)) { return; }
+        clearInterval(poller);
+        graceTimer = setTimeout(function () {
+          if (settled) { return; }
+          killTree(proc);
+          finish({ code: 0, lingered: true });
+        }, options.lingerMs > 0 ? options.lingerMs : 8000);
+      }, 300);
+
+      proc.stdout.on('data', function (chunk) { stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT); });
+      proc.stderr.on('data', function (chunk) { stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT); });
+      proc.on('error', function (error) { finish({ spawnError: error }); });
+      proc.on('close', function (code, signal) { finish({ code: code, signal: signal }); });
+    });
+  }
+
+  function outcomeError(outcome) {
+    var tooOld;
+    if (outcome.prepError) { return outcome.prepError; }
+    if (outcome.spawnError) { return outcome.spawnError; }
+    tooOld = javaTooOldError(outcome.stdout + '\n' + outcome.stderr, outcome.command, outcome.home);
+    if (tooOld) { return tooOld; }
+    if (outcome.timedOut) { return new Error('Fiji timed out after ' + outcome.timeoutMs + ' ms.'); }
+    /* The ImageJ launcher reports a failed macro with a non-zero exit. */
+    if (/^(legacy|sibling)/.test(outcome.mode) && outcome.code !== 0 && outcome.code !== null) {
+      return new Error('Fiji exited with code ' + outcome.code + '. ' + outputText(outcome.stdout, outcome.stderr));
+    }
+    return new Error('Fiji macro did not finish (no success marker, exit ' + outcome.code + '). ' + outputText(outcome.stdout, outcome.stderr));
+  }
+
+  function outcomeResult(resolved, outcome) {
+    return { code: outcome.code, signal: outcome.signal, stdout: outcome.stdout, stderr: outcome.stderr, executable: resolved, mode: outcome.mode };
+  }
+
+  /* Try each mode with a probe macro until one writes the marker. */
+  function selectMode(resolved, probe) {
+    var modes = macroModes(resolved);
+    var tried = [];
+    var outcomes = [];
+    var i = 0;
+    var key = modeKey(resolved);
+    var shared = !probe;
+    var run;
+    probe = probe || { source: 'print("SCI_BITMAP_PONG");\n', argument: null, marker: 'SCI_BITMAP_PONG', timeoutMs: 120000 };
+    if (shared && modeProbes[key]) { return modeProbes[key]; }
+    function next() {
+      var mode;
+      if (i >= modes.length) {
+        var specific = null;
+        outcomes.forEach(function (o) {
+          if (specific) { return; }
+          var e = outcomeError(o);
+          if (/^This Fiji needs Java|^No Java was found for Fiji|^Fiji jars folder was not found/.test(e.message)) { specific = e; }
+        });
+        if (specific) { throw specific; }
+        var details = outcomes.map(function (o) {
+          var text = o.prepError ? o.prepError.message : (o.spawnError ? o.spawnError.message :
+            (o.timedOut ? 'timed out' : 'exit ' + o.code + (outputText(o.stdout, o.stderr) ? ': ' + outputText(o.stdout, o.stderr) : '')));
+          return MACRO_MODE_LABELS[o.mode] + ' - ' + text.slice(0, 400);
+        }).join('\n');
+        throw new Error('Fiji could not run a PaperFig macro with any launch method (tried: ' + tried.join('; ') + ').\nSupported: ' + SUPPORTED_FIJI + '\n' + details);
+      }
+      mode = modes[i];
+      i += 1;
+      tried.push(MACRO_MODE_LABELS[mode]);
+      return attemptMacro(resolved, mode, probe.source, probe.argument, { successMarker: probe.marker, timeoutMs: probe.timeoutMs })
+        .then(function (outcome) {
+          outcome.timeoutMs = probe.timeoutMs;
+          if (outcome.ok) {
+            rememberMode(resolved, mode);
+            return { mode: mode, verified: true, outcome: outcome };
+          }
+          outcomes.push(outcome);
+          /* Java too old for this Fiji: the launcher modes would hit the same Java
+           * (or open Jaunch's download dialog), so stop here. */
+          if (javaTooOldError(outcome.stdout + '\n' + outcome.stderr, outcome.command)) { throw outcomeError(outcome); }
+          return next();
+        });
+    }
+    run = Promise.resolve().then(next);
+    if (shared) {
+      modeProbes[key] = run;
+      run.then(function () { delete modeProbes[key]; }, function () { delete modeProbes[key]; });
+    }
+    return run;
+  }
+
+  function runScriptOnce(resolvedExecutable, resolvedMacro, macroArgument, options, timeoutMs) {
+    var spec;
+    var args;
+    try { spec = launchSpec(resolvedExecutable, 'script', resolvedMacro); } catch (prepError) { return Promise.reject(prepError); }
+    args = spec.args.slice();
+    if (macroArgument !== undefined && macroArgument !== null && String(macroArgument) !== '') { args.push(String(macroArgument)); }
+    return new Promise(function (resolve, reject) {
+      var stdout = '';
+      var stderr = '';
+      var settled = false;
+      var proc;
+      var timer;
+      try {
+        proc = childProcess.spawn(spec.command, args, {
+          cwd: options.cwd || path.dirname(resolvedMacro),
+          env: spec.env ? Object.assign({}, options.env || process.env, spec.env) : (options.env || process.env),
+          windowsHide: true
+        });
+      } catch (error) { reject(error); return; }
+      timer = setTimeout(function () {
+        if (settled) { return; }
+        settled = true;
+        killTree(proc);
+        reject(new Error('Fiji timed out after ' + timeoutMs + ' ms.'));
+      }, timeoutMs);
+      proc.stdout.on('data', function (chunk) { stdout = (stdout + chunk.toString()).slice(-MAX_OUTPUT); });
+      proc.stderr.on('data', function (chunk) { stderr = (stderr + chunk.toString()).slice(-MAX_OUTPUT); });
       proc.on('error', function (error) {
         if (settled) { return; }
         settled = true;
         clearTimeout(timer);
-        cleanupTemps();
         reject(error);
       });
       proc.on('close', function (code, signal) {
-        var combined;
-        var hasSuccess;
-        var markerBody = '';
+        var combined = stdout + '\n' + stderr;
         if (settled) { return; }
         settled = true;
         clearTimeout(timer);
-        if (markerFile) {
-          try { markerBody = fs.readFileSync(markerFile, 'utf8'); } catch (ignoreRead) { markerBody = ''; }
-        }
-        cleanupTemps();
-        /* The marker file is the Jaunch success signal. Exit code 0 is not:
-         * Jaunch still exits 0 when the macro fails, and a Windows Jaunch
-         * process does not return console text. Fold a real marker into stdout
-         * so callers that look for SCI_BITMAP_PONG / SCI_*_OK keep working.
-         * Console text alone is not success — exit() can run after print(). */
-        var markerHit = jaunchMacro && !!marker && markerBody.indexOf(marker) !== -1;
-        if (markerHit && stdout.indexOf(marker) === -1) {
-          stdout += (stdout ? '\n' : '') + marker;
-        }
-        combined = stdout + '\n' + stderr;
-        if (jaunchMacro) {
-          if (markerHit) {
-            resolve({ code: code, signal: signal, stdout: stdout, stderr: stderr, executable: resolvedExecutable });
-          } else {
-            reject(new Error('Fiji macro did not finish (no success marker, exit ' + code + '). ' + outputText(stdout, stderr)));
-          }
-          return;
-        }
-        /* Fiji often exits non-zero even after a successful macro. Accept known
-         * success markers (SCI_BITMAP_*_OK / SCI_BITMAP_PONG) regardless of code. */
-        /* 0.8.1: callers may name the exact marker they expect; otherwise accept
-         * any SCI_*_OK marker (the old SCI_BITMAP_-only regex rejected
-         * SCI_RGB_DECODE_OK whenever Fiji exited non-zero). */
-        hasSuccess = sawSuccessMarker || (options.successMarker ?
-          combined.indexOf(options.successMarker) !== -1 :
-          /SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(combined));
-        if (code === 0 || hasSuccess) {
+        if (code === 0 || (options.successMarker ? combined.indexOf(options.successMarker) !== -1 : /SCI_BITMAP_PONG|SCI_[A-Z0-9_]+_OK/.test(combined))) {
           resolve({ code: code, signal: signal, stdout: stdout, stderr: stderr, executable: resolvedExecutable });
         } else {
-          reject(new Error('Fiji exited with code ' + code + '. ' + outputText(stdout, stderr)));
+          reject(javaTooOldError(combined, spec.command, fijiInstallRoot(resolvedExecutable)) || new Error('Fiji exited with code ' + code + '. ' + outputText(stdout, stderr)));
         }
       });
     });
   }
 
+  function runMacro(executable, macroPath, macroArgument, options) {
+    requireNode();
+    options = options || {};
+    var resolvedExecutable;
+    var resolvedMacro;
+    var macroStat;
+    var rawTimeout = Number(options.timeoutMs);
+    var timeoutMs = (isFinite(rawTimeout) && rawTimeout > 0) ? rawTimeout : 120000;
+    var source;
+    var known;
+    var attemptOptions;
+
+    try {
+      resolvedExecutable = resolveExecutable(executable);
+    } catch (resolveError) {
+      return Promise.reject(resolveError);
+    }
+    resolvedMacro = path.resolve(cleanPath(macroPath));
+    macroStat = exists(resolvedMacro);
+    if (!macroStat || !macroStat.isFile()) {
+      return Promise.reject(new Error('Macro not found: ' + resolvedMacro));
+    }
+    if (options.script) { return runScriptOnce(resolvedExecutable, resolvedMacro, macroArgument, options, timeoutMs); }
+    try { source = fs.readFileSync(resolvedMacro, 'utf8'); } catch (readError) { return Promise.reject(readError); }
+    attemptOptions = { successMarker: options.successMarker, timeoutMs: timeoutMs, cwd: options.cwd, env: options.env, lingerMs: options.lingerMs };
+
+    function runWith(choice) {
+      return attemptMacro(resolvedExecutable, choice.mode, source, macroArgument, attemptOptions).then(function (outcome) {
+        outcome.timeoutMs = timeoutMs;
+        if (outcome.ok) {
+          if (!choice.verified) { rememberMode(resolvedExecutable, choice.mode); }
+          return outcomeResult(resolvedExecutable, outcome);
+        }
+        /* The first mode, or one saved in an earlier session, may not work with this
+         * Fiji (or Fiji was updated in place). Probe once; a mode verified in this session is trusted, so a
+         * macro that fails on its own is reported, not retried. */
+        if (!choice.verified && !outcome.timedOut) {
+          forgetMode(resolvedExecutable);
+          return selectMode(resolvedExecutable, null).then(function (fresh) {
+            if (fresh.mode === choice.mode) { throw outcomeError(outcome); }
+            return attemptMacro(resolvedExecutable, fresh.mode, source, macroArgument, attemptOptions).then(function (again) {
+              again.timeoutMs = timeoutMs;
+              if (again.ok) { return outcomeResult(resolvedExecutable, again); }
+              /* The probe macro ran in this mode but the real one did not: report it. */
+              throw outcomeError(again);
+            });
+          });
+        }
+        throw outcomeError(outcome);
+      });
+    }
+
+    /* No saved mode: run the real macro with the first mode, unverified. When that
+     * mode works (the usual case) no extra Fiji start is spent on a probe. */
+    known = knownMode(resolvedExecutable);
+    return runWith(known || { mode: macroModes(resolvedExecutable)[0], verified: false, first: true });
+  }
+
+  /* Test connection detects the launch mode again, using ping.ijm as the probe. */
   function testConnection(executable, pingMacroPath) {
-    return runMacro(executable, pingMacroPath, 'SCI_BITMAP_TEST', { timeoutMs: 45000, successMarker: 'SCI_BITMAP_PONG' })
-      .then(function (result) {
-        var combined = result.stdout + '\n' + result.stderr;
+    var resolved;
+    var source;
+    try {
+      requireNode();
+      resolved = resolveExecutable(executable);
+      source = fs.readFileSync(path.resolve(cleanPath(pingMacroPath)), 'utf8');
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    forgetMode(resolved);
+    return selectMode(resolved, { source: source, argument: 'SCI_BITMAP_TEST', marker: 'SCI_BITMAP_PONG', timeoutMs: 120000 })
+      .then(function (choice) {
+        var combined = choice.outcome.stdout + '\n' + choice.outcome.stderr;
         if (combined.indexOf('SCI_BITMAP_PONG') === -1) {
           throw new Error('Fiji launched, but the ping response was not found.');
         }
         return {
           ok: true,
-          executable: result.executable,
+          executable: resolved,
+          mode: choice.mode,
           message: 'Connected to Fiji/ImageJ.',
           output: combined
         };
@@ -697,6 +1021,19 @@
     isJaunchLauncher: isJaunchLauncher,
     launcherArgs: launcherArgs,
     launchSpec: launchSpec,
+    macroModes: macroModes,
+    macroSpec: macroSpec,
+    knownMode: knownMode,
+    forgetMode: forgetMode,
+    selectMode: selectMode,
+    tryMacroMode: function (executable, mode, source, argument, options) {
+      var o = Object.assign({ timeoutMs: 120000 }, options || {});
+      return attemptMacro(path.resolve(String(executable || '')), mode, String(source || ''), argument, o);
+    },
+    supportedFiji: SUPPORTED_FIJI,
+    javaVersionError: function (text, javaPath, executable) {
+      return javaTooOldError(text, javaPath, executable ? fijiInstallRoot(path.resolve(String(executable))) : '');
+    },
     fijiInstallRoot: fijiInstallRoot,
     findBundledJava: findBundledJava,
     findJava: findJava,

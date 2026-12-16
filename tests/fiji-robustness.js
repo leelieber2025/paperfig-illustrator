@@ -1,5 +1,5 @@
 'use strict';
-/* 1.3.2: Java search for the Jaunch raw service, ASCII macro paths for Java 8 on
+/* 1.3.2-1.3.3: Java search for the Jaunch raw service, ASCII macro paths for Java 8 on
  * Chinese Windows, combined Fiji output in errors, retry kills the process tree,
  * and Chinese text for the Fiji launcher errors. */
 const fs=require('fs'),path=require('path'),os=require('os'),vm=require('vm'),assert=require('assert'),EventEmitter=require('events');
@@ -9,7 +9,7 @@ const base=fs.mkdtempSync(path.join(os.tmpdir(),'paperfig-robust-'));
 const ZH='\u6d4b\u8bd5';
 let count=0;
 async function test(name,f){await f();count++;console.log('PASS '+name);}
-function load(platform,arch,home,env,extras){extras=extras||{};const fakeOs=Object.assign({},os,{homedir:()=>home||base});if(extras.tmpdir)fakeOs.tmpdir=()=>extras.tmpdir;const ctx={process:{platform,arch,env:env||{}},Buffer,Promise,setTimeout,clearTimeout,window:{require:m=>m==='os'?fakeOs:(m==='child_process'&&extras.childProcess)?extras.childProcess:require(m)}};ctx.window.window=ctx.window;vm.createContext(ctx);vm.runInContext(src,ctx);return ctx.SciBitmapFiji;}
+function load(platform,arch,home,env,extras){extras=extras||{};const fakeOs=Object.assign({},os,{homedir:()=>home||base});if(extras.tmpdir)fakeOs.tmpdir=()=>extras.tmpdir;const ctx={process:{platform,arch,env:env||{}},Buffer,Promise,setTimeout,clearTimeout,setInterval,clearInterval,window:{require:m=>m==='os'?fakeOs:(m==='child_process'&&extras.childProcess)?extras.childProcess:require(m)}};ctx.window.window=ctx.window;vm.createContext(ctx);vm.runInContext(src,ctx);return ctx.SciBitmapFiji;}
 function touch(p){fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,'');return p;}
 function fijiHome(name,withJava){
  const home=path.join(base,name,'Fiji.app');
@@ -30,18 +30,20 @@ function mockSpawn(opts){
   const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.pid=4242;proc.kill=()=>{};
   const call={cmd,args:args.slice(),opts:o};calls.push(call);
   process.nextTick(()=>{
-   const macro=args.filter(a=>/\.ijm$/i.test(a)).pop();
+   const macro=args.filter(a=>/\.ijm$/i.test(a)).pop();call.macro=macro;
    const isJaunch=/fiji-windows/.test(path.basename(cmd));
    let code=0;
    if(!/^[\x20-\x7e]*$/.test(macro)){call.badPath=true;code=1;}
    else{
     const text=fs.readFileSync(macro,'utf8');call.macroText=text;
-    if(opts.stdout){proc.stdout.emit('data',opts.stdout);}
-    if(opts.stderr){proc.stderr.emit('data',opts.stderr);}
-    if(!isJaunch&&!opts.fail){const m=/print\("([^"]*)"\)/.exec(text);if(m)proc.stdout.emit('data',m[1]+'\n');}
+    /* opts.fail: the macro itself fails (it calls exit); the probe macro still runs. */
+    const fail=!!opts.fail&&/\bexit\(/.test(text);
+    if(fail&&opts.stdout){proc.stdout.emit('data',opts.stdout);}
+    if(fail&&opts.stderr){proc.stderr.emit('data',opts.stderr);}
+    if(!isJaunch&&!fail){const m=/print\("([^"]*)"\)/.exec(text);if(m)proc.stdout.emit('data',m[1]+'\n');}
     const save=/File\.saveString\("([^"]*)", "([^"]*)"\);\s*$/.exec(text);
-    if(isJaunch&&save&&!opts.fail){fs.writeFileSync(save[2],save[1]);call.markerPath=save[2];}
-    if(opts.fail)code=1;
+    if(save&&!fail){fs.writeFileSync(save[2],save[1]);call.markerPath=save[2];}
+    if(fail)code=1;
    }
    proc.emit('close',code,null);
   });
@@ -62,7 +64,7 @@ await test('Jaunch raw service passes the Fiji -D settings, native lib path and 
  assert(spec.args.includes('-Dfiji.executable='+path.resolve(f.exe)));
  assert.equal(spec.args[0],'-Djava.awt.headless=true');
  const cp=spec.args.indexOf('-cp');assert(cp>0);
- assert.deepEqual(spec.args.slice(cp+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run','/t/engine.groovy']);
+ assert.deepEqual(spec.args.slice(cp+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--headless','--run','/t/engine.groovy']);
  assert(/--add-opens=java.base\/java.lang=ALL-UNNAMED/.test(spec.env.JDK_JAVA_OPTIONS));
  assert(spec.args.every(a=>!/^--add-opens/.test(a)),'Java 8 rejects --add-opens on the command line');
  const kept=load('win32','x64',base,{JDK_JAVA_OPTIONS:'-Dkeep=1'}).launchSpec(f.exe,'script','/t/e.groovy');
@@ -106,17 +108,17 @@ await test('Chinese temp folder: macro copy and marker go to an ASCII folder for
  let m=mockSpawn();let F=load('win32','x64',base,{ProgramData:pd},{tmpdir:zhTmp,childProcess:m.cp});
  const asciiRoot=F.asciiWorkRoot();assert.equal(asciiRoot,path.join(pd,'PaperFig','tmp'));
  let r=await F.testConnection(f.exe,ping);assert.equal(r.ok,true);
- assert(m.calls[0].args[1].indexOf(asciiRoot)===0&&m.calls[0].markerPath.indexOf(asciiRoot)===0);
+ assert(m.calls[0].macro.indexOf(asciiRoot)===0&&m.calls[0].markerPath.indexOf(asciiRoot)===0);
  assert.deepEqual(fs.readdirSync(asciiRoot),[],'copy and marker are removed');
  m=mockSpawn();F=load('win32','x64',base,{ProgramData:pd},{tmpdir:zhTmp,childProcess:m.cp});
  r=await F.testConnection(f.legacy,ping);assert.equal(r.ok,true);
  assert.deepEqual(m.calls[0].args.slice(0,3),['--headless','--console','-macro']);
- assert(m.calls[0].args[3].indexOf(asciiRoot)===0);assert.equal(m.calls[0].macroText,'print("SCI_BITMAP_PONG");\n');
+ assert(m.calls[0].args[3].indexOf(asciiRoot)===0);assert.equal(m.calls[0].macroText.indexOf('print("SCI_BITMAP_PONG");\nFile.saveString("SCI_BITMAP_PONG", '),0);
  assert.equal(fs.readFileSync(ping,'utf8'),'print("SCI_BITMAP_PONG");\n');
  m=mockSpawn();F=load('win32','x64',base,{},{tmpdir:base,childProcess:m.cp});
  assert.equal(F.asciiWorkRoot(),base,'an ASCII temp folder is used as is');
  const asciiPing=path.join(base,'ping.ijm');fs.writeFileSync(asciiPing,'print("SCI_BITMAP_PONG");\n');
- await F.testConnection(f.legacy,asciiPing);assert.equal(m.calls[0].args[3],asciiPing,'legacy ASCII macro is not copied');
+ await F.testConnection(f.legacy,asciiPing);assert.equal(path.dirname(m.calls[0].args[3]),base,'the marker copy stays in the ASCII temp folder');
 });
 await test('Fiji errors keep stdout and stderr together',async()=>{
  const f=fijiHome('out',true);
@@ -158,6 +160,27 @@ await test('Raw service: ASCII inbox, Java options in the environment, and retry
  assert(!spawned[0].proc.plainKill,'retry no longer calls proc.kill() on the launcher only');
  b.stop(true);
 });
+await test('Raw service with a Java too old for this Fiji reports which Java to use, without retrying',async()=>{
+ const f=fijiHome('rawold',true);
+ fs.mkdirSync(path.join(f.home,'config','jaunch'),{recursive:true});
+ fs.writeFileSync(path.join(f.home,'config','jaunch','fiji.toml'),"jvm.config = ['-Dscijava.app.java-version-recommended=21.0.13.0.3']\n");
+ const spawned=[];
+ const cp={spawn(cmd,args,o){
+  if(cmd==='taskkill')return new EventEmitter();
+  const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.pid=900+spawned.length;proc.kill=()=>{};
+  spawned.push(cmd);
+  setTimeout(()=>{proc.stderr.emit('data','Error: LinkageError occurred while loading main class org.scijava.launcher.ClassLauncher\n\tjava.lang.UnsupportedClassVersionError: org/scijava/launcher/ClassLauncher has been compiled by a more recent version of the Java Runtime (class file version 55.0), this version of the Java Runtime only recognizes class file versions up to 52.0\n');proc.emit('close',1,null);},20);
+  return proc;
+ }};
+ const F=load('win32','x64',base,{},{tmpdir:base,childProcess:cp});
+ const ctx={console,setTimeout,clearTimeout,Uint8Array,Uint16Array,Promise,Date,JSON,process:{platform:'win32',env:{}},window:{require:m=>m==='child_process'?cp:require(m),SciScientific:require('../client/scientific-core'),SciBitmapFiji:F}};
+ vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(root,'client/raw-bridge.js'),'utf8'),ctx);
+ const b=ctx.window.SciRawBridge.create(root,()=>f.exe);
+ const srcFile=path.join(base,'old.czi');fs.writeFileSync(srcFile,'x');
+ await assert.rejects(()=>b.load(srcFile,{}),e=>e.message==='This Fiji needs Java 21 or newer, but PaperFig started '+f.java+'. Point JAVA_HOME at Java 21 or newer, or install Fiji with its bundled Java.');
+ assert.equal(spawned.length,1,'no retry');
+ b.stop(true);
+});
 await test('Chinese UI translates the Fiji launcher errors',()=>{
  const store={paperfig_ui_lang:'zh'};
  const doc={readyState:'complete',addEventListener(){},querySelectorAll(){return [];},querySelector(){return null;},getElementById(){return null;},documentElement:{setAttribute(){},lang:''}};
@@ -170,6 +193,11 @@ await test('Chinese UI translates the Fiji launcher errors',()=>{
  assert(/^\u6ca1\u6709\u627e\u5230 Fiji \u53ef\u7528\u7684 Java\u3002\u5df2\u68c0\u67e5\uff1aC:\\Fiji\.app\\java; PATH\u3002/.test(java),java);
  assert(/^Fiji \u4ee5\u4ee3\u7801 1 \u9000\u51fa\u3002line1\nline2$/.test(L('Fiji exited with code 1. line1\nline2')),'multi-line Fiji output is still translated');
  assert(/^Fiji \u670d\u52a1\u5df2\u9000\u51fa\uff1aa\nb$/.test(L('Fiji service exited: a\nb')));
+ const none=L('Fiji could not run a PaperFig macro with any launch method (tried: Fiji Java --headless -macro; launcher -batch).\nSupported: Fiji for Windows from July 2023 onward: x.\nlauncher -batch - exit 0');
+ assert(/^Fiji \u7528\u6240\u6709\u542f\u52a8\u65b9\u5f0f\u90fd\u6ca1\u80fd\u8fd0\u884c PaperFig \u5b8f\uff08\u5df2\u8bd5\uff1aFiji Java --headless -macro; launcher -batch\uff09\u3002\n\u652f\u6301\u8303\u56f4\uff1a2023 \u5e74 7 \u6708/.test(none),none);
+ assert(/\nlauncher -batch - exit 0$/.test(none));
+ const old=L('This Fiji needs Java 21 or newer, but PaperFig started C:\\jdk8\\bin\\java.exe. Point JAVA_HOME at Java 21 or newer, or install Fiji with its bundled Java.');
+ assert.equal(old,'\u8fd9\u4e2a Fiji \u9700\u8981 Java 21 \u6216\u66f4\u9ad8\u7248\u672c\uff0c\u4f46 PaperFig \u542f\u52a8\u7684\u662f C:\\jdk8\\bin\\java.exe\u3002\u8bf7\u628a JAVA_HOME \u6307\u5411 Java 21 \u6216\u66f4\u9ad8\u7248\u672c\uff0c\u6216\u5b89\u88c5\u81ea\u5e26 Java \u7684 Fiji\u3002');
 });
 console.log('\n'+count+' Fiji robustness checks passed.');
 }catch(e){console.error(e);process.exitCode=1;}
