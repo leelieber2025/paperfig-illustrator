@@ -55,9 +55,9 @@ Raise brightness and contrast, emphasize one channel, then switch to a colorblin
 | **Crop** | Crop in file pixels. |
 | **Inset** | Make an enlarged inset (free, 1:1, 4:3, 16:9). |
 | **Label** | Editable A/B/C panel labels and up to three colored staining labels, with saved font and placement styles. |
-| **Raw** | uint8/uint16 planes from TIFF/OME, or from Fiji + Bio-Formats. Histograms, per-channel range and gamma. |
+| **Raw** | uint8/uint16 planes from TIFF, compressed OME-TIFF, BigTIFF, and ImageJ hyperstacks (built-in WASM decoder). Histograms, per-channel range and gamma. |
 | **Export** | Optional batch apply and PNG/JPEG/TIFF format options. |
-| **⚙ Settings** | Fixed at the right of the tab bar; show advanced tabs and configure Fiji when needed. |
+| **⚙ Settings** | Fixed at the right of the tab bar; show or hide advanced tabs. |
 
 Sliders change the panel preview. **Apply** writes the display file and relinks the artboard. Undo with Illustrator Ctrl/Cmd+Z.
 
@@ -76,9 +76,7 @@ Download the ZIP from the [releases page](https://github.com/leelieber2025/paper
 
 Restart Illustrator. **Window → Extensions** or **Extensions (Legacy) → PaperFig for Illustrator**. The footer shows the installed package version.
 
-The panel opens on **Scale**. Raw and Export are hidden by default; enable either under **Settings → Advanced features**. Fiji is optional: PaperFig asks for its path only when a file needs it, and the path can also be set under **Settings → Fiji setup**.
-
-Fiji for Windows from July 2023 onward works with either launcher, `ImageJ-win64.exe` or `fiji-windows-x64.exe`; a Fiji without bundled Java needs `JAVA_HOME` (Java 21 for current Fiji). Details: [`HOWTO.md`](HOWTO.md).
+The panel opens on **Scale**. Raw and Export are hidden by default; enable either under **Settings → Advanced features**. No external software (such as Fiji or Java) is required — TIFF, OME-TIFF, BigTIFF, and ImageJ hyperstacks are decoded directly inside the panel. Details: [`HOWTO.md`](HOWTO.md).
 
 Usage: [`HOWTO.md`](HOWTO.md). Module notes: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
@@ -86,7 +84,7 @@ Usage: [`HOWTO.md`](HOWTO.md). Module notes: [`ARCHITECTURE.md`](ARCHITECTURE.md
 npm test
 ```
 
-Tests run in Node. Cases that drive Illustrator need Illustrator. Cases that read raw files through Bio-Formats also need Fiji.
+Tests run in Node. Cases that drive Illustrator need Illustrator.
 
 Host and JS entry points still use the `sciBitmap*` prefix.
 
@@ -104,9 +102,9 @@ PaperFig 在面板里调节已置入的位图，并写出 **8 位展示图** 用
 | **裁剪** | 按文件像素裁剪。 |
 | **放大插图** | 放大插图（自由、1:1、4:3、16:9）。 |
 | **标签** | 生成可编辑的 A/B/C 图版标签和最多三段彩色染色说明，并保存字体与位置样式。 |
-| **原始** | 从 TIFF/OME 或 Fiji + Bio-Formats 读 uint8/uint16。直方图、逐通道范围与 gamma。 |
+| **原始** | 内置 WASM 解码器，支持 TIFF、压缩 OME-TIFF、BigTIFF 与 ImageJ hyperstack 的 uint8/uint16 平面。直方图、逐通道范围与 gamma。 |
 | **导出** | 可选的批量应用与 PNG/JPEG/TIFF 格式设置。 |
-| **设置** | 显示高级页，需要时配置 Fiji。 |
+| **设置** | 显示或隐藏高级页。 |
 
 滑块只改面板预览。**应用** 才写出展示图并重新链接。撤销用 Illustrator 的 Ctrl/Cmd+Z。
 
@@ -120,9 +118,7 @@ PaperFig 在面板里调节已置入的位图，并写出 **8 位展示图** 用
 
 重启 Illustrator。**窗口 → 扩展** 或 **扩展（旧版）→ PaperFig for Illustrator**。页脚显示已安装包的版本。
 
-面板默认进入 **标尺**。**原始** 和 **导出** 默认隐藏，可在 **设置 → 高级功能** 打开。Fiji 可选，需要时在 **设置 → Fiji 设置** 配置。
-
-支持 2023 年 7 月及以后的 Windows 版 Fiji，`ImageJ-win64.exe` 和 `fiji-windows-x64.exe` 两种启动器都可以；不带 Java 的 Fiji 需要设置 `JAVA_HOME`（当前 Fiji 要求 Java 21）。详见 [`HOWTO.md`](HOWTO.md)。
+面板默认进入 **标尺**。**原始** 和 **导出** 默认隐藏，可在 **设置 → 高级功能** 打开。无需安装 Fiji 或 Java，面板内置纯 JS/WASM 解码器，可直接读取 TIFF、压缩 OME-TIFF、BigTIFF 和 ImageJ hyperstack。详见 [`HOWTO.md`](HOWTO.md)。
 
 用法见 [`HOWTO.md`](HOWTO.md)。
 

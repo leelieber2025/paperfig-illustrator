@@ -1,0 +1,265 @@
+/* PaperFig built-in TIFF/OME-TIFF/ImageJ WASM decoder with Blob Worker and main-thread fallback. See LICENSE. */
+(function (root, factory) {
+  var api = factory(root);
+  if (typeof module === 'object' && module.exports) { module.exports = api; }
+  if (root) { root.PaperFigTiff = api; }
+}(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function (root) {
+  'use strict';
+
+  var MAX_FILE_BYTES = 1024 * 1024 * 1024; /* 1 GB */
+  var WORKER_TIMEOUT_MS = 10000;
+
+  var nodeRequire = (typeof window !== 'undefined' && window.require) ||
+    (root && typeof root.require === 'function' && root.require) ||
+    (typeof require === 'function' && require);
+  var fs = nodeRequire ? nodeRequire('fs') : null;
+  var path = nodeRequire ? nodeRequire('path') : null;
+
+  var baseDir = '';
+  var forceMainThread = false;
+  var wasmBytesCache = null;
+  var mainReady = false;
+  var workerState = null; /* { worker, url, readyPromise, nextId, pending } */
+  var workerDisabled = false;
+
+  function resolveClientDir() {
+    if (baseDir) { return baseDir; }
+    if (typeof __dirname === 'string' && __dirname) { return __dirname; }
+    if (typeof window !== 'undefined' && window.__adobe_cep__ && path) {
+      try {
+        var ext = window.__adobe_cep__.getSystemPath('extension');
+        if (ext) { return path.join(ext.replace(/^file:\/\//i, ''), 'client'); }
+      } catch (ignore) {}
+    }
+    if (typeof document !== 'undefined' && document.location && document.location.pathname && path) {
+      var p = decodeURIComponent(document.location.pathname);
+      if (/^\/[A-Za-z]:\//.test(p)) { p = p.slice(1); }
+      return path.dirname(p);
+    }
+    return '';
+  }
+
+  function configure(opts) {
+    opts = opts || {};
+    if (opts.clientDir) { baseDir = String(opts.clientDir); }
+    if (typeof opts.forceMainThread === 'boolean') {
+      forceMainThread = opts.forceMainThread;
+      if (forceMainThread) { terminate(); }
+    }
+  }
+
+  function loadWasmBytes() {
+    if (wasmBytesCache) { return wasmBytesCache; }
+    if (!fs || !path) {
+      throw new Error('The built-in TIFF decoder failed to load. Reinstall PaperFig.');
+    }
+    var dir = resolveClientDir();
+    var wasmPath = path.join(dir, 'vendor', 'tiff-wasm', 'tiff_wasm_bg.wasm');
+    try {
+      var buf = fs.readFileSync(wasmPath);
+      wasmBytesCache = new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+      return wasmBytesCache;
+    } catch (err) {
+      throw new Error('The built-in TIFF decoder failed to load. Reinstall PaperFig.');
+    }
+  }
+
+  function ensureMainThread() {
+    if (mainReady) { return; }
+    var W = root && root.PaperFigTiffWasm;
+    if (!W) {
+      throw new Error('The built-in TIFF decoder failed to load. Reinstall PaperFig.');
+    }
+    if (!W.isReady()) {
+      var bytes = loadWasmBytes();
+      W.initSync(new Uint8Array(bytes));
+    }
+    mainReady = true;
+  }
+
+  function canUseWorker() {
+    return !forceMainThread && !workerDisabled &&
+      typeof Worker === 'function' &&
+      typeof Blob === 'function' &&
+      typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' &&
+      !!fs && !!path;
+  }
+
+  function terminate() {
+    if (!workerState) { return; }
+    var st = workerState;
+    workerState = null;
+    try { st.worker.terminate(); } catch (ignore) {}
+    try { if (st.url) { URL.revokeObjectURL(st.url); } } catch (ignoreUrl) {}
+    var keys = Object.keys(st.pending);
+    for (var i = 0; i < keys.length; i += 1) {
+      var job = st.pending[keys[i]];
+      clearTimeout(job.timer);
+      job.reject(new Error('TIFF worker terminated'));
+    }
+  }
+
+  function sendWorker(st, payload, transfers) {
+    return new Promise(function (resolve, reject) {
+      var id = ++st.nextId;
+      payload.id = id;
+      var timer = setTimeout(function () {
+        delete st.pending[id];
+        workerDisabled = true;
+        terminate();
+        reject(new Error('TIFF worker timed out'));
+      }, WORKER_TIMEOUT_MS);
+      st.pending[id] = {
+        resolve: resolve,
+        reject: reject,
+        timer: timer
+      };
+      try {
+        st.worker.postMessage(payload, transfers || []);
+      } catch (err) {
+        clearTimeout(timer);
+        delete st.pending[id];
+        reject(err);
+      }
+    });
+  }
+
+  function getWorker() {
+    if (!canUseWorker()) { return Promise.reject(new Error('Worker unavailable')); }
+    if (workerState) { return workerState.readyPromise.then(function () { return workerState; }); }
+    try {
+      var dir = resolveClientDir();
+      var iife = fs.readFileSync(path.join(dir, 'vendor', 'tiff-wasm', 'tiff-wasm.iife.js'), 'utf8');
+      var meta = fs.readFileSync(path.join(dir, 'tiff-metadata.js'), 'utf8');
+      var core = fs.readFileSync(path.join(dir, 'tiff-worker.js'), 'utf8');
+      var blob = new Blob([iife, '\n;\n', meta, '\n;\n', core], { type: 'application/javascript' });
+      var url = URL.createObjectURL(blob);
+      var worker = new Worker(url);
+      var st = { worker: worker, url: url, nextId: 0, pending: {}, readyPromise: null };
+      worker.onmessage = function (ev) {
+        var msg = ev.data || {};
+        var job = st.pending[msg.id];
+        if (!job) { return; }
+        delete st.pending[msg.id];
+        clearTimeout(job.timer);
+        if (msg.ok) { job.resolve(msg.result); }
+        else { job.reject(new Error(msg.error || 'TIFF decode failed')); }
+      };
+      worker.onerror = function (err) {
+        workerDisabled = true;
+        var keys = Object.keys(st.pending);
+        for (var i = 0; i < keys.length; i += 1) {
+          var job = st.pending[keys[i]];
+          clearTimeout(job.timer);
+          job.reject(new Error((err && err.message) || 'TIFF worker error'));
+        }
+        st.pending = {};
+        if (workerState === st) { terminate(); }
+      };
+      var wasmCopy = new Uint8Array(loadWasmBytes());
+      workerState = st;
+      st.readyPromise = sendWorker(st, { cmd: 'init', wasmBytes: wasmCopy.buffer }, [wasmCopy.buffer]);
+      return st.readyPromise.then(function () { return st; }, function (err) {
+        workerDisabled = true;
+        terminate();
+        throw err;
+      });
+    } catch (err) {
+      workerDisabled = true;
+      return Promise.reject(err);
+    }
+  }
+
+  function readFileBytes(filePath) {
+    return new Promise(function (resolve, reject) {
+      if (!fs) { reject(new Error('Node.js fs unavailable')); return; }
+      fs.stat(filePath, function (stErr, st) {
+        if (stErr) { reject(stErr); return; }
+        if (st.size > MAX_FILE_BYTES) {
+          reject(new Error('Image exceeds the size limit (64M pixels per plane, 8 channels).'));
+          return;
+        }
+        fs.readFile(filePath, function (rdErr, buf) {
+          if (rdErr) { reject(rdErr); return; }
+          var copy = new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+          resolve(copy);
+        });
+      });
+    });
+  }
+
+  function decodeDisplayBytes(bytes) {
+    var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (canUseWorker()) {
+      var transfer = new Uint8Array(input);
+      return getWorker().then(function (st) {
+        return sendWorker(st, { cmd: 'decodeDisplay', bytes: transfer.buffer }, [transfer.buffer]);
+      }).catch(function (workerErr) {
+        if (workerDisabled || !workerState) {
+          ensureMainThread();
+          return root.PaperFigTiffCore.decodeDisplayBytes(input);
+        }
+        throw workerErr;
+      });
+    }
+    return Promise.resolve().then(function () {
+      ensureMainThread();
+      return root.PaperFigTiffCore.decodeDisplayBytes(input);
+    });
+  }
+
+  function decodeRawBytes(bytes, request) {
+    var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (canUseWorker()) {
+      var transfer = new Uint8Array(input);
+      return getWorker().then(function (st) {
+        return sendWorker(st, { cmd: 'decodeRaw', bytes: transfer.buffer, request: request || {} }, [transfer.buffer]);
+      }).catch(function (workerErr) {
+        if (workerDisabled || !workerState) {
+          ensureMainThread();
+          return root.PaperFigTiffCore.decodeRawBytes(input, request || {});
+        }
+        throw workerErr;
+      });
+    }
+    return Promise.resolve().then(function () {
+      ensureMainThread();
+      return root.PaperFigTiffCore.decodeRawBytes(input, request || {});
+    });
+  }
+
+  function decodeDisplay(filePath) {
+    return readFileBytes(filePath).then(function (bytes) {
+      return decodeDisplayBytes(bytes);
+    });
+  }
+
+  function decodeRaw(filePath, request) {
+    return readFileBytes(filePath).then(function (bytes) {
+      return decodeRawBytes(bytes, request);
+    });
+  }
+
+  function init() {
+    if (canUseWorker()) {
+      return getWorker().then(function () { return true; }).catch(function () {
+        ensureMainThread();
+        return true;
+      });
+    }
+    return Promise.resolve().then(function () {
+      ensureMainThread();
+      return true;
+    });
+  }
+
+  return {
+    init: init,
+    configure: configure,
+    decodeDisplay: decodeDisplay,
+    decodeRaw: decodeRaw,
+    decodeDisplayBytes: decodeDisplayBytes,
+    decodeRawBytes: decodeRawBytes,
+    terminate: terminate
+  };
+}));

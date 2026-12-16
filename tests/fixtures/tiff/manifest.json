@@ -1,0 +1,163 @@
+{
+  "gray16_bigtiff.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref": "gray16_bigtiff.raw",
+    "sha256": "152e7e07e61216fd69267dced3ced78efbfe50300ed5775f4fca460e7e13b528",
+    "spp": 1,
+    "width": 32
+  },
+  "gray16_ij_minmax.tif": {
+    "bits": 16,
+    "height": 24,
+    "max": 35000,
+    "min": 5000,
+    "ref": "gray16_ij_minmax.raw",
+    "sha256": "440828ccc440bce7b84c7c09cd8fccef68cf599deffce61109691f8b421bc0bb",
+    "spp": 1,
+    "width": 32
+  },
+  "gray16_lzw.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref": "gray16_lzw.raw",
+    "sha256": "65b8978c8c0da474ff2ef8d53a79c9b33e1f780232981ae15fc970334415ad2b",
+    "spp": 1,
+    "width": 32
+  },
+  "gray8_miniswhite.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "gray8_miniswhite.raw",
+    "sha256": "73bd3666cfa486156b48022397e33c1d6bbece9a1e8dba1b3351fc8699c85068",
+    "spp": 1,
+    "width": 32
+  },
+  "gray8_packbits.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "gray8_packbits.raw",
+    "sha256": "3bd2bfd79472735a1641cd5fee4ded4225456e0765be239e827dfd5ecd00074b",
+    "spp": 1,
+    "width": 32
+  },
+  "ij_hyperstack.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref_z1_c0": "ij_z1_c0.raw",
+    "ref_z1_c1": "ij_z1_c1.raw",
+    "sha256": "f212a366be72354d8edb3cf86146e838bc59a97ab3890be9cc49225b3d9b4fb7",
+    "sizeC": 2,
+    "sizeT": 1,
+    "sizeZ": 2,
+    "umPerPx": 0.25,
+    "width": 32
+  },
+  "ome_deflate_2c2z2t.ome.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref_t1_z1_c0": "ome_t1_z1_c0.raw",
+    "ref_t1_z1_c1": "ome_t1_z1_c1.raw",
+    "sha256": "dfe3c9b10f0a71d0a337078bf1f85fcc6351381b73a3ee6e2c6f0e9f3062fbfc",
+    "sizeC": 2,
+    "sizeT": 2,
+    "sizeZ": 2,
+    "width": 32
+  },
+  "ome_multiseries.ome.tif": {
+    "ref_s0_c0": "ome_ms_s0_c0.raw",
+    "ref_s1_c0": "ome_ms_s1_c0.raw",
+    "ref_s1_c1": "ome_ms_s1_c1.raw",
+    "seriesCount": 2,
+    "sha256": "baa961a461db4c398765aba296788cbb05af41823cb6324be4df942085319a84"
+  },
+  "rgb16_planar.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref": "rgb16_planar.raw",
+    "sha256": "3f71882382815fd96879ed8863f68e221d0b6040fade1d5e734b920adf49e8e0",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_be.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_be.raw",
+    "sha256": "31fb4d0cb7f9ecbe114725d7de5c28ea5e8130af8bc745fedefb97a1de7ae00f",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_deflate.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_deflate.raw",
+    "sha256": "ecc56cb7d47a63098bd7b98a17be4cad9c43f657a74955f80f888da930123520",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_jpeg.tif": {
+    "bits": 8,
+    "height": 24,
+    "lossy": true,
+    "ref": "rgb8_jpeg.raw",
+    "sha256": "deb6aaa52978763e088b15692c5d611a0ffb368aa3a0d19642068f9ff2b2b1ec",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_le.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_le.raw",
+    "sha256": "56dcdf174c8f86950b855fbffc0c52651537c7ef6582722492fbe9cd076fde18",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_lzw.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_lzw.raw",
+    "sha256": "da2c3b9dd2096f1504e936d8ce0fee58cac4df3e83a90ad8f6780cc2fe3c44e6",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_planar.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_planar.raw",
+    "sha256": "1c494c8338e443fa0d5a255f4aa9be2ecff962fd3fc7c16d8d4b0c7b20ecc353",
+    "spp": 3,
+    "width": 32
+  },
+  "rgb8_tiled.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgb8_tiled.raw",
+    "sha256": "6e04a8dfe0d2f7e65b3bf27c359aab767e61b22aa007696c9dca7df7830580fb",
+    "spp": 3,
+    "width": 32
+  },
+  "rgba8_lzw.tif": {
+    "bits": 8,
+    "height": 24,
+    "ref": "rgba8_lzw.raw",
+    "sha256": "73338ae189ab3aa85dd54a70b6732db19679f8d03b91b0e792dcc358f2ac33f1",
+    "spp": 4,
+    "width": 32
+  },
+  "unlabelled_zstack.tif": {
+    "bits": 16,
+    "height": 24,
+    "ref_z2": "zstack_z2.raw",
+    "sha256": "15a1095281cd4fa6e7e4a447eddab321ef549eca06edf2e876a4dd8caa8e29fe",
+    "sizeZ": 3,
+    "width": 32
+  },
+  "unsupported_float32.tif": {
+    "sha256": "2b65b4ab348b74aafdb8890a6ddaca52728e379ff8520572d6e952a02a6cbdc1",
+    "unsupported": true
+  },
+  "unsupported_int16.tif": {
+    "sha256": "428206ab97505cee44d62529f6b483f9d43d5b3e7b845357b4d8977cb9ac473f",
+    "unsupported": true
+  }
+}

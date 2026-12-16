@@ -5,7 +5,7 @@
   var SETTINGS_KEY = 'sci_bitmap_settings';
   var PREVIEW_STATE_KEY = 'sci_bitmap_preview_by_object';
   /* Fallback only; real version is read once from extensionPath/package.json in resolvePanelVersion(). */
-  var PANEL_VERSION = '1.3.3';
+  var PANEL_VERSION = '2.0.0';
   var HOST_SCRIPT_VERSION = PANEL_VERSION;
   var POLL_MS = 1100;
   var Core = window.SciBitmapCore;
@@ -26,15 +26,7 @@
         var el = byId('inspectBtn');
         return !!(el && el.dataset && el.dataset.busy === '1');
       } },
-      { id: 'artboardPreviewBtn', staticKey: 'artboardPreview', busyKey: 'previewing', busy: function () { return artboardPreviewRunning; } },
-      { id: 'testBtn', staticKey: 'testConnection', busyKey: 'testing', busy: function () {
-        var el = byId('testBtn');
-        return !!(el && el.dataset && el.dataset.busy === '1');
-      } },
-      { id: 'fijiGateTest', staticKey: 'test', busyKey: 'testing', busy: function () {
-        var el = byId('fijiGateTest');
-        return !!(el && el.dataset && el.dataset.busy === '1');
-      } }
+      { id: 'artboardPreviewBtn', staticKey: 'artboardPreview', busyKey: 'previewing', busy: function () { return artboardPreviewRunning; } }
     ];
     var i, spec, el;
     for (i = 0; i < specs.length; i++) {
@@ -116,8 +108,7 @@
     insetScaleIncludeText: true,
     insetScalePosition: 'bottom-right',
     format: 'PNG', /* lossless + compressed; TIFF remains available (uncompressed RGBA, slower/larger) */
-    dpi: 300,
-    fijiPath: '',
+    dpi: 300
   };
   var settings = {};
   var cs = null;
@@ -200,8 +191,17 @@
 
   function loadSettings() {
     var stored = {};
+    var migrated = false;
     try { stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'); } catch (ignore) {}
+    if (stored && Object.prototype.hasOwnProperty.call(stored, 'fijiPath')) {
+      delete stored.fijiPath;
+      migrated = true;
+    }
+    try { localStorage.removeItem('paperfig_fiji_mode_v1'); } catch (ignore2) {}
     settings = merge(merge({}, defaults), stored);
+    if (migrated) {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (ignore3) {}
+    }
   }
 
   function readUiSettings() {
@@ -240,7 +240,6 @@
     readInsetStyleSettings();
     settings.format = byId('format').value;
     settings.dpi = Number(byId('dpi').value) || 300;
-    settings.fijiPath = byId('fijiPath').value.replace(/^\s+|\s+$/g, '');
   }
 
   function saveSettingsNow() {
@@ -344,7 +343,6 @@
     populateInsetStyle();
     byId('format').value = settings.format;
     byId('dpi').value = settings.dpi;
-    byId('fijiPath').value = settings.fijiPath;
     updateAdjustmentDisplay();
     updateCropOverlay();
   }
@@ -1150,112 +1148,6 @@
     notice('');
     footerStatus(message);
   }
-  function setFijiStatus(kind, message) {
-    var el = byId('fijiStatus');
-    var gateEl = byId('fijiGateStatus');
-    var localized = localizeMsg(message);
-    if (el) {
-      el.className = 'status ' + (kind || 'neutral');
-      el.textContent = localized;
-    }
-    if (gateEl) {
-      gateEl.className = 'status ' + (kind || 'neutral');
-      gateEl.textContent = localized;
-    }
-  }
-
-  function fijiPathValue() {
-    var main = byId('fijiPath');
-    var gate = byId('fijiGatePath');
-    var v = '';
-    if (main && main.value) { v = String(main.value).replace(/^\s+|\s+$/g, ''); }
-    if (!v && gate && gate.value) { v = String(gate.value).replace(/^\s+|\s+$/g, ''); }
-    return v;
-  }
-
-  function syncFijiPathFields(value) {
-    var v = value == null ? fijiPathValue() : String(value).replace(/^\s+|\s+$/g, '');
-    if (byId('fijiPath')) { byId('fijiPath').value = v; }
-    if (byId('fijiGatePath')) { byId('fijiGatePath').value = v; }
-    settings.fijiPath = v;
-  }
-
-  function hideFijiGate() {
-    var gate = byId('fijiGate');
-    if (!gate) { return; }
-    gate.classList.add('hidden');
-    gate.setAttribute('hidden', '');
-  }
-
-  function showFijiGate() {
-    var gate = byId('fijiGate');
-    var details = byId('fijiSetupDetails');
-    if (!gate || (typeof gate.hasAttribute === 'function' && !gate.hasAttribute('hidden'))) { return; }
-    syncFijiPathFields(settings.fijiPath || '');
-    gate.classList.remove('hidden');
-    gate.removeAttribute('hidden');
-    if (details) { details.open = true; }
-    var input = byId('fijiGatePath');
-    if (input && typeof input.focus === 'function') { input.focus(); }
-  }
-
-  function completeFijiGate(savePath) {
-    if (savePath) {
-      syncFijiPathFields(savePath);
-      saveSettings();
-    }
-    hideFijiGate();
-  }
-
-  function bindFijiGate() {
-    var gateBrowse = byId('fijiGateBrowse');
-    var gateDetect = byId('fijiGateDetect');
-    var gateTest = byId('fijiGateTest');
-    var gateSave = byId('fijiGateSave');
-    var gateSkip = byId('fijiGateSkip');
-    var gatePath = byId('fijiGatePath');
-    if (!gateSave) { return; }
-    if (gatePath) {
-      gatePath.addEventListener('change', function () {
-        syncFijiPathFields(gatePath.value);
-        scheduleSaveSettings();
-      });
-      gatePath.addEventListener('input', function () {
-        if (byId('fijiPath')) { byId('fijiPath').value = gatePath.value; }
-      });
-    }
-    if (gateBrowse) {
-      gateBrowse.addEventListener('click', function () { byId('fijiFile').click(); });
-    }
-    if (gateDetect) {
-      gateDetect.addEventListener('click', function () {
-        detectFiji();
-        syncFijiPathFields(byId('fijiPath').value);
-      });
-    }
-    if (gateTest) {
-      gateTest.addEventListener('click', function () {
-        syncFijiPathFields(gatePath ? gatePath.value : '');
-        testFiji();
-      });
-    }
-    gateSave.addEventListener('click', function () {
-      var v = fijiPathValue();
-      if (!v) {
-        setFijiStatus('error', t('fijiEnterPath'));
-        return;
-      }
-      syncFijiPathFields(v);
-      saveSettings();
-      setFijiStatus('ok', t('fijiSaved', { path: v }));
-      completeFijiGate(v);
-    });
-    gateSkip.addEventListener('click', function () {
-      hideFijiGate();
-      setFijiStatus('neutral', t('notConfigured'));
-      notice(t('fijiSkipped'));
-    });
-  }
 
   function setBusy(button, busy, busyText) {
     if (!button) { return; }
@@ -1643,147 +1535,6 @@
     return opts;
   }
 
-  function ijPath(filePath) {
-    return String(filePath || '').replace(/\\/g, '/');
-  }
-
-  function escapeIjString(value) {
-    return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  }
-
-  /* A file path as an ImageJ string expression. Non-ASCII characters become
-   * fromCharCode(...): Fiji on Java 8 reads macros in the system code page, so a
-   * Chinese folder name written as UTF-8 text is not found. */
-  function ijPathString(filePath) {
-    var s = ijPath(filePath);
-    var parts = [];
-    var lit = '';
-    var codes = [];
-    var i;
-    var c;
-    if (typeof window !== 'undefined' && window.SciBitmapFiji && window.SciBitmapFiji.ijString) { return window.SciBitmapFiji.ijString(s); }
-    for (i = 0; i < s.length; i += 1) {
-      c = s.charCodeAt(i);
-      if (c >= 0x20 && c <= 0x7e) {
-        if (codes.length) { parts.push('fromCharCode(' + codes.join(',') + ')'); codes = []; }
-        lit += escapeIjString(s.charAt(i));
-      } else {
-        if (lit) { parts.push('"' + lit + '"'); lit = ''; }
-        codes.push(c);
-      }
-    }
-    if (lit) { parts.push('"' + lit + '"'); }
-    if (codes.length) { parts.push('fromCharCode(' + codes.join(',') + ')'); }
-    return parts.length ? parts.join(' + ') : '""';
-  }
-
-  function generateApplyMacro(inPath, outPath, opts) {
-    var lines = [];
-    var cropW = Math.max(0, Math.round(Number(opts.cropWidth) || 0));
-    var cropH = Math.max(0, Math.round(Number(opts.cropHeight) || 0));
-    var cropL = Math.max(0, Math.round(Number(opts.cropLeft) || 0));
-    var cropT = Math.max(0, Math.round(Number(opts.cropTop) || 0));
-    var range;
-    var wl;
-    var gains;
-    var dpi = Math.max(36, Math.min(2400, Number(opts.dpi) || 300));
-    var lut = String(opts.lut || 'None');
-    var inExpr = ijPathString(inPath);
-    var outExpr = ijPathString(outPath);
-
-    lines.push('// PaperFig for Illustrator generated apply macro (no rotate — Illustrator item.rotate)');
-    lines.push('setBatchMode(true);');
-    lines.push('open(' + inExpr + ');');
-    lines.push('getDimensions(iw,ih,nc,nz,nt); if (nc*nz*nt>1) exit("Export a single image/channel from Fiji first. Stacks are not flattened automatically.");');
-
-    /* Pixel crop in source space. Geometric rotate is applied in JSX after replace. */
-    if (cropW > 0 && cropH > 0) {
-      lines.push('if ('+cropL+'>=getWidth() || '+cropT+'>=getHeight()) exit("Crop outside image");');
-      lines.push('cw=minOf('+cropW+',getWidth()-'+cropL+'); ch=minOf('+cropH+',getHeight()-'+cropT+');');
-      lines.push('makeRectangle(' + cropL + ', ' + cropT + ', cw, ch);');
-      lines.push('run("Crop");');
-    }
-
-    /* Artboard preview: downscale after crop for speed (max edge). */
-    if (opts.previewMaxEdge && Number(opts.previewMaxEdge) > 0) {
-      lines.push('iw = getWidth(); ih = getHeight();');
-      lines.push('longest = iw > ih ? iw : ih;');
-      lines.push('if (longest > ' + Math.round(Number(opts.previewMaxEdge)) + ') {');
-      lines.push('  sc = ' + Math.round(Number(opts.previewMaxEdge)) + ' / longest;');
-      lines.push('  run("Scale...", "x=" + sc + " y=" + sc + " interpolation=Bilinear average");');
-      lines.push('}');
-    }
-
-    /* Color balance on RGB before optional grayscale conversion. */
-    gains = colorBalanceGains(opts.cyanRed, opts.magentaGreen, opts.yellowBlue);
-    if (gains.touched) {
-      lines.push('if (bitDepth == 24) {');
-      lines.push('  run("RGB Stack");');
-      lines.push('  setSlice(1); run("Multiply...", "value=' + gains.r.toFixed(4) + ' slice");');
-      lines.push('  setSlice(2); run("Multiply...", "value=' + gains.g.toFixed(4) + ' slice");');
-      lines.push('  setSlice(3); run("Multiply...", "value=' + gains.b.toFixed(4) + ' slice");');
-      lines.push('  run("RGB Color");');
-      lines.push('}');
-    }
-
-    if (opts.grayscale) {
-      lines.push('if (bitDepth == 24 || bitDepth == 32) {');
-      lines.push('  run("RGB to Luminance");');
-      lines.push('} else if (bitDepth != 8) {');
-      lines.push('  run("8-bit");');
-      lines.push('}');
-    }
-
-    /* Tone: Low/High (black/white) overrides B/C when not 0–255. */
-    if (tonePointsTouched(opts.toneLow, opts.toneHigh)) {
-      wl = toneRange(opts.toneLow, opts.toneHigh);
-      lines.push('setMinAndMax(' + wl.min.toFixed(3) + ', ' + wl.max.toFixed(3) + ');');
-      lines.push('run("Apply LUT");');
-    } else if ((Number(opts.brightness) || 0) !== 0 || (Number(opts.contrast) || 0) !== 0) {
-      range = brightnessContrastRange(opts.brightness, opts.contrast);
-      lines.push('setMinAndMax(' + range.min.toFixed(3) + ', ' + range.max.toFixed(3) + ');');
-      lines.push('run("Apply LUT");');
-    }
-
-    /* Lean pixel filters (after tone). Invert → soft Gaussian → light Unsharp Mask. */
-    if (opts.invert) {
-      lines.push('run("Invert");');
-    }
-    if (opts.softBlur) {
-      lines.push('run("Gaussian Blur...", "sigma=0.8");');
-    }
-    if (opts.sharpen) {
-      lines.push('run("Unsharp Mask...", "radius=1 mask=0.40 threshold=0");');
-    }
-
-    if (lut && lut !== 'None') {
-      lines.push('run("' + escapeIjString(lut) + '");');
-    }
-
-    lines.push('run("Properties...", "unit=inch pixel_width=' +
-      (1 / dpi).toFixed(8) + ' pixel_height=' + (1 / dpi).toFixed(8) + ' voxel_depth=1.0000000");');
-    var fmt = opts.previewMaxEdge ? 'TIFF' : String(opts.format || 'TIFF').toUpperCase();
-    if (fmt === 'PNG' || fmt === 'JPEG') {
-      lines.push('if (bitDepth != 8 && bitDepth != 24) run("8-bit");');
-      if (fmt === 'JPEG') { lines.push('run("RGB Color");'); }
-    }
-    lines.push('saveAs("' + (fmt === 'PNG' ? 'PNG' : (fmt === 'JPEG' ? 'Jpeg' : 'Tiff')) + '", ' + outExpr + ');');
-    lines.push('close();');
-    lines.push('print("' + (opts.previewMaxEdge ? 'SCI_BITMAP_PREVIEW_OK' : 'SCI_BITMAP_APPLY_OK') + '");');
-    return lines.join('\n') + '\n';
-  }
-
-  function writeTempMacro(text) {
-    var fs = window.require('fs');
-    var path = window.require('path');
-    var os = window.require('os');
-    /* The macro path goes to Fiji on the command line, so keep it ASCII. */
-    var dir = (window.SciBitmapFiji && window.SciBitmapFiji.asciiWorkRoot) ? window.SciBitmapFiji.asciiWorkRoot() : os.tmpdir();
-    var file = path.join(dir, 'paperfig-apply-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.ijm');
-    fs.writeFileSync(file, text, 'utf8');
-    return file;
-  }
-
   function suggestOutPath(sourcePath, format) {
     var fmt=String(format || 'PNG').toUpperCase();
     if (fmt !== 'PNG' && fmt !== 'JPEG' && fmt !== 'TIFF') { fmt = 'PNG'; }
@@ -1956,8 +1707,18 @@
       out[i + 2] = b;
     }
 
-    if (opts.softBlur) { boxBlur3(imgData); }
-    if (opts.sharpen) { unsharpLight(imgData, 0.4); }
+    var imgOps = window.PaperFigImageOps;
+    if (opts.softBlur) {
+      if (imgOps && imgOps.gaussianBlurRgba) { imgOps.gaussianBlurRgba(imgData.data, imgData.width, imgData.height, 0.8, 0.002); }
+      else { boxBlur3(imgData); }
+    }
+    if (opts.sharpen) {
+      if (imgOps && imgOps.unsharpMaskRgba) { imgOps.unsharpMaskRgba(imgData.data, imgData.width, imgData.height, 1.0, 0.40); }
+      else { unsharpLight(imgData, 0.4); }
+    }
+    if (opts.lut && opts.lut !== 'None' && imgOps && imgOps.applyLutRgba) {
+      imgOps.applyLutRgba(imgData.data, opts.lut);
+    }
     return imgData;
   }
 
@@ -3099,28 +2860,6 @@
     return s.slice(0, maxLen - 1) + '\u2026';
   }
 
-  /* Fallback Fiji: open → Size max-edge → PNG (no adjustments). */
-  function generatePanelProxyMacro(inPath, outPath, maxEdge) {
-    var lines = [];
-    var edge = Math.max(64, Math.round(Number(maxEdge) || PREVIEW_MAX_EDGE));
-    var inExpr = ijPathString(inPath);
-    var outExpr = ijPathString(outPath);
-    lines.push('// PaperFig for Illustrator panel proxy (complex / undecodable → PNG for canvas)');
-    lines.push('setBatchMode(true);');
-    lines.push('open(' + inExpr + ');');
-    lines.push('iw = getWidth(); ih = getHeight();');
-    lines.push('longest = iw > ih ? iw : ih;');
-    lines.push('if (longest > ' + edge + ') {');
-    lines.push('  nw = round(iw * ' + edge + ' / longest);');
-    lines.push('  nh = round(ih * ' + edge + ' / longest);');
-    lines.push('  run("Size...", "width=" + nw + " height=" + nh + " constrain average interpolation=Bilinear");');
-    lines.push('}');
-    lines.push('saveAs("PNG", ' + outExpr + ');');
-    lines.push('close();');
-    lines.push('print("SCI_BITMAP_PANEL_PROXY_OK");');
-    return lines.join('\n') + '\n';
-  }
-
   function showTiffCropOnlyPlaceholder(reason) {
     var canvas = byId('previewCanvas');
     var stage = byId('previewStage');
@@ -3276,103 +3015,9 @@
   }
 
   /*
-   * Last resort: one-shot Fiji Size → temp PNG. Cached by source path + mtime.
-   */
-  function loadPreviewViaFijiProxy(item, sourcePath, token) {
-    var fijiPath;
-    var outPath;
-    var macroFile;
-    var proxyTok;
-
-    if (token !== previewLoadToken) { return Promise.resolve(false); }
-
-    if (!window.SciBitmapFiji || !window.require) {
-      showTiffCropOnlyPlaceholder(t('statusFijiUnavailable'));
-      setPreviewStatus(t('statusFijiUnavailable'), 'error');
-      return Promise.resolve(false);
-    }
-
-    saveSettings();
-    fijiPath = settings.fijiPath || (byId('fijiPath') && byId('fijiPath').value) || '';
-    fijiPath = String(fijiPath).replace(/^\s+|\s+$/g, '');
-    if (!fijiPath) {
-      showFijiGate();
-      showTiffCropOnlyPlaceholder(t('statusFijiConfigure'));
-      setPreviewStatus(t('statusFijiConfigure'), 'error');
-      return Promise.resolve(false);
-    }
-
-    if (panelProxyRunning) {
-      showTiffCropOnlyPlaceholder(t('statusFijiBusy'));
-      setPreviewStatus(t('statusFijiBusy'));
-      return Promise.resolve(true);
-    }
-
-    panelProxyRunning = true;
-    updateArtboardPreviewButtons();
-    proxyTok = ++panelProxyToken;
-    showTiffCropOnlyPlaceholder(t('statusFijiBusy'));
-    setPreviewStatus(t('statusFijiBusy'), 'busy');
-    byId('previewMessage').textContent = lastImageSize
-      ? t('statusFijiCropPx', { w: lastImageSize.width, h: lastImageSize.height })
-      : t('statusFijiProxy');
-
-    outPath = suggestPanelProxyOutPath(sourcePath);
-    try {
-      macroFile = writeTempMacro(generatePanelProxyMacro(sourcePath, outPath, PREVIEW_MAX_EDGE));
-    } catch (error) {
-      panelProxyRunning = false;
-      showTiffCropOnlyPlaceholder(truncateStatusError(error && error.message));
-      setPreviewStatus(t('statusFijiFailedDetail', { detail: localizeMsg(truncateStatusError(error && error.message, 100)) }), 'error');
-      return Promise.resolve(false);
-    }
-
-    return window.SciBitmapFiji.runMacro(fijiPath, macroFile, null, { timeoutMs: 90000, successMarker: 'SCI_BITMAP_PANEL_PROXY_OK' })
-      .then(function (fijiResult) {
-        var combined;
-        var fs;
-        if (proxyTok !== panelProxyToken || token !== previewLoadToken) { return null; }
-        combined = ((fijiResult && fijiResult.stdout) || '') + '\n' + ((fijiResult && fijiResult.stderr) || '');
-        fs = window.require('fs');
-        if (combined.indexOf('SCI_BITMAP_PANEL_PROXY_OK') === -1) {
-          throw new Error(t('errFijiNoMarker', {
-            detail: ((fijiResult && (fijiResult.stderr || fijiResult.stdout)) || '')
-          }));
-        }
-        if (!fs.existsSync(outPath)) {
-          throw new Error(t('errFijiNoProxy', { path: outPath }));
-        }
-        return loadCanvasFromDecodablePath(outPath, token, {
-          preserveSize: true,
-          statusNote: 'Fiji',
-          rememberItem: item,
-          rememberMethod: 'fiji'
-        }).then(function (ok) {
-          if (!ok) { throw new Error(t('errFijiProxyDecode')); }
-          return true;
-        });
-      })
-      .catch(function (error) {
-        var detail = truncateStatusError(error && error.message);
-        if (proxyTok !== panelProxyToken || token !== previewLoadToken) { return false; }
-        showTiffCropOnlyPlaceholder(detail || t('statusProxyFailed'));
-        setPreviewStatus(detail ? t('statusFijiFailedDetail', { detail: localizeMsg(detail) }) : t('statusFijiFailed'), 'error');
-        return false;
-      })
-      .then(function (outcome) {
-        try {
-          if (macroFile) { window.require('fs').unlinkSync(macroFile); }
-        } catch (ignore) {}
-        if (proxyTok === panelProxyToken) { panelProxyRunning = false; updateArtboardPreviewButtons(); }
-        return outcome;
-      });
-  }
-
-  /* After Canvas file fail / skip: AI capture → Fiji. */
-  /*
    * options.preferAi: after live rotate/flip, or when file px aspect disagrees with
    *   artboard geometry — AI capture first so orientation matches artboard;
-   *   Canvas-capable sources fall back to file decode + display transform (never Fiji).
+   *   Canvas-capable sources fall back to file decode + display transform.
    * options.skipCache: bypass panel preview cache (required after geom change).
    */
   function loadPanelPreview(item, token, options) {
@@ -4077,7 +3722,6 @@
   }
 
   function updateExportUiHonesty() {
-    byId('lut').disabled=true;byId('lut').value='None';
     byId('dpi').disabled=applyRunning||artboardPreviewRunning||panelProxyRunning||byId('format').value!=='TIFF';
     Array.prototype.forEach.call(byId('format').options||[],function(o){o.disabled=false;});
     byId('exportCapability').textContent=t('exportCap');
@@ -4273,7 +3917,6 @@
    */
   function applyPipelineCanvas(exportedPath, opts) {
     var outPath;
-    var lutNote = '';
     var timings = {};
     var tMark = Date.now();
     var stamp;
@@ -4281,9 +3924,6 @@
     var live;
 
     outPath = suggestCanvasOutPath(exportedPath);
-    if (opts.lut && opts.lut !== 'None') {
-      lutNote = ' · LUT skipped (Canvas Apply)';
-    }
     try { stamp = sourceStamp(exportedPath); } catch (e) { stamp = ''; }
 
     return applyStage('加载', 'Load', 10, timings).then(function() {
@@ -4339,7 +3979,7 @@
       for (k in timings) {
         if (Object.prototype.hasOwnProperty.call(timings, k)) { stageBits.push(k + '=' + timings[k] + 'ms'); }
       }
-      appliedStatus(t('appliedCanvas', { detail: (replaced.mode || 'replaced') + lutNote + ' · ' + secs + 's · ' + stageBits.join(' ') + ' · Undo (Ctrl/Cmd+Z) · ' + outPath }));
+      appliedStatus(t('appliedCanvas', { detail: (replaced.mode || 'replaced') + ' · ' + secs + 's · ' + stageBits.join(' ') + ' · Undo (Ctrl/Cmd+Z) · ' + outPath }));
       lastFingerprint = null;
       lastSourcePath = outPath;
       if (!seedPreviewFromProcessed(pack.processed, replaced.info)) {
@@ -4353,42 +3993,6 @@
   }
 
   function applyPipeline() { var tab = resetTabName(); if (tab === 'scale' && science && science.scaleBar) { return science.scaleBar(); } if (tab === 'label' && science && science.figureLabel) { return science.figureLabel(); } if (marqueeMode === 'inset') { return applyInset(); } if(science && science.active())return science.apply();return workflowApply(false); }
-
-  function detectFiji() {
-    var found;
-    try {
-      found = window.SciBitmapFiji.detectCandidates();
-      if (!found.length) {
-        setFijiStatus('error', t('fijiNotFound'));
-        return;
-      }
-      syncFijiPathFields(found[0]);
-      saveSettings();
-      setFijiStatus('ok', t('fijiDetected', { path: found[0] }));
-    } catch (error) { setFijiStatus('error', error.message); }
-  }
-
-  function testFiji() {
-    var button = byId('testBtn');
-    var gateTest = byId('fijiGateTest');
-    var input = byId('fijiPath').value;
-    var macro = extensionPath + '/macros/ping.ijm';
-    setBusy(button, true, t('testing'));
-    if (gateTest) { setBusy(gateTest, true, t('testing')); }
-    setFijiStatus('neutral', t('fijiLaunching'));
-    window.SciBitmapFiji.testConnection(input, macro)
-      .then(function (result) {
-        syncFijiPathFields(result.executable);
-        saveSettings();
-        setFijiStatus('ok', t('fijiConnected') + ' ' + result.executable);
-        if (result.executable) { hideFijiGate(); }
-      })
-      .catch(function (error) { setFijiStatus('error', error.message); })
-      .then(function () {
-        setBusy(button, false);
-        if (gateTest) { setBusy(gateTest, false); }
-      });
-  }
 
   function saveAdjustmentPreset() { saveNamedPreset(false); }
 
@@ -4473,7 +4077,7 @@
       'grayscale', 'invert', 'softBlur', 'sharpen', 'lut'
     ];
     var cropIds = ['cropLeft', 'cropTop', 'cropWidth', 'cropHeight'];
-    var settingIds = ['format', 'dpi', 'fijiPath', 'rotateAngle'];
+    var settingIds = ['format', 'dpi', 'rotateAngle'];
     var i;
     setAdjustKind(savedAdjustKind());
     if (byId('adjustKindFluor')) {
@@ -4730,19 +4334,6 @@
       saveSettings();
       persistArtboardPreviewState();
     });
-    byId('detectBtn').addEventListener('click', detectFiji);
-    byId('testBtn').addEventListener('click', testFiji);
-    byId('browseBtn').addEventListener('click', function () { byId('fijiFile').click(); });
-    bindFijiGate();
-    byId('fijiFile').addEventListener('change', function () {
-      var file = this.files && this.files[0];
-      if (file) {
-        syncFijiPathFields(file.path || file.name);
-        saveSettings();
-        setFijiStatus('neutral', t('fijiSelected', { path: file.path || file.name }));
-      }
-      this.value = '';
-    });
   }
 
   
@@ -4901,9 +4492,9 @@
     });
     updateArtboardPreviewButtons();
     updateExportUiHonesty();
-    if (!window.SciBitmapFiji) { setFijiStatus('error', t('fijiBridgeFailed')); }
-    else if (settings.fijiPath) { setFijiStatus('neutral', t('fijiConfiguredUntested')); }
-    else { setFijiStatus('neutral', t('notConfigured')); }
+    if (window.PaperFigTiff && window.PaperFigTiff.configure && extensionPath) {
+      window.PaperFigTiff.configure({ clientDir: extensionPath + '/client' });
+    }
     hostReady.then(function () { startSelectionPolling(); }).catch(function (error) {
       notice(error.message || String(error), 'error');
       startSelectionPolling();
@@ -5123,33 +4714,31 @@
       verifiedProfile(path);
       if(!/\.tiff?$/i.test(path))return loadImageElementFromPath(path);
       var fs=window.require('fs'),stamp=sourceStamp(path),key=path+'|'+stamp;
-      if(decodedFiles[key] && fs.existsSync(decodedFiles[key]))return loadImageElementFromPath(decodedFiles[key]);
+      if(decodedFiles[key])return decodedFiles[key];
       return new Promise(function(resolve,reject){fs.readFile(path,function(e,b){if(e)return reject(e);try {
         var im=W.decodeTiff(b),c=document.createElement('canvas');c.width=im.width;c.height=im.height;var x=c.getContext('2d'),d=x.createImageData(im.width,im.height);d.data.set(im.data);x.putImageData(d,0,0);resolve(c);
       }catch(error){resolve(null);}});}).then(function(c){
         if(c)return c;
-        var tiffInfo=Core.readMetadata(fs,path,window.require('buffer').Buffer);
-        if(tiffInfo && tiffInfo.samplesPerPixel>3)throw new Error(t('errTiffAlpha'));
-        if(decodedFiles[key] && fs.existsSync(decodedFiles[key]))return loadImageElementFromPath(decodedFiles[key]);
-        if(!settings.fijiPath){showFijiGate();throw new Error(t('errTiffNeedsFiji'));}
-        if(!window.SciBitmapFiji || !window.SciBitmapFiji.runMacro)throw new Error(t('fijiBridgeFailed'));
-        var out=suggestPanelProxyOutPath(path),macro=writeTempMacro('setBatchMode(true);\nopen('+ijPathString(path)+');\ngetDimensions(w,h,c,z,t);\nif (c*z*t!=1 || (bitDepth!=24 && bitDepth!=8)) exit("Requires one RGB8 or Gray8 image");\nsaveAs("PNG", '+ijPathString(out)+');\nclose();\nprint("SCI_RGB_DECODE_OK");\n');
-        return window.SciBitmapFiji.runMacro(settings.fijiPath,macro,null,{timeoutMs:180000,successMarker:'SCI_RGB_DECODE_OK'}).then(function(result){
-          if(((result.stdout||'')+'\n'+(result.stderr||'')).indexOf('SCI_RGB_DECODE_OK')<0 || !fs.existsSync(out))throw new Error(t('errFijiDecode'));
+        if(decodedFiles[key])return decodedFiles[key];
+        if(!window.PaperFigTiff || !window.PaperFigTiff.decodeDisplay)throw new Error(t('errDecoderInit'));
+        return window.PaperFigTiff.decodeDisplay(path).then(function(im){
           if(sourceStamp(path)!==stamp)throw new Error(t('errSourceChangedDecode'));
-          decodedFiles[key]=out;
+          var cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
+          var ctx2=cv.getContext('2d'),id2=ctx2.createImageData(im.width,im.height);
+          id2.data.set(im.data);ctx2.putImageData(id2,0,0);
+          decodedFiles[key]=cv;
           var existingIdx=decodedOrder.indexOf(key);
           if(existingIdx>=0)decodedOrder.splice(existingIdx,1);
           decodedOrder.push(key);
-          while(decodedOrder.length>4){var old=decodedOrder.shift();if(old!==key){try{fs.unlinkSync(decodedFiles[old]);}catch(ignore){}delete decodedFiles[old];}}
-          return loadImageElementFromPath(out);
-        }).then(function(im){try{fs.unlinkSync(macro);}catch(ignore){}return im;},function(e){try{fs.unlinkSync(macro);}catch(ignore){}throw e;});
+          while(decodedOrder.length>2){var old=decodedOrder.shift();if(old!==key)delete decodedFiles[old];}
+          return cv;
+        });
       });
     });
   }
   function recipeSidecar(source,output,opts,profile,key) {
     var fs=window.require('fs');
-    var record={schema:'sci-bitmap-processing-record',version:1,software:'PaperFig for Illustrator '+PANEL_VERSION,role:'display-derivative',createdAt:new Date().toISOString(),objectKey:key,source:source,sourceStamp:sourceStamp(source),output:output,image:profile,recipe:W.recipe(opts),crop:{left:opts.cropLeft||0,top:opts.cropTop||0,width:opts.cropWidth||0,height:opts.cropHeight||0},export:{format:opts.format,dpi:opts.format==='TIFF'?opts.dpi:null},pipeline:'per-channel levels → RGB additive mapping → color gains → gray → tone → invert → blur → sharpen',status:'prepared'};
+    var record={schema:'sci-bitmap-processing-record',version:1,software:'PaperFig for Illustrator '+PANEL_VERSION,role:'display-derivative',createdAt:new Date().toISOString(),objectKey:key,source:source,sourceStamp:sourceStamp(source),output:output,image:profile,recipe:W.recipe(opts),crop:{left:opts.cropLeft||0,top:opts.cropTop||0,width:opts.cropWidth||0,height:opts.cropHeight||0},export:{format:opts.format,dpi:opts.format==='TIFF'?opts.dpi:null},pipeline:'per-channel levels → RGB additive mapping → color gains → gray → tone → invert → blur → sharpen → lut',status:'prepared'};
     /* Lineage: when the input is itself a PaperFig output, link to its record. */
     try{if(fs.existsSync(source+'.json')){var up=JSON.parse(fs.readFileSync(source+'.json','utf8'));if(up&&up.output===source&&(up.schema==='sci-bitmap-processing-record'||up.schema==='sci-raw-display')){record.parent={path:source,record:source+'.json',recordSha256:fileSha256(source+'.json'),source:up.source||null,origin:(up.parent&&up.parent.origin)||up.source||null};}}}catch(ignoreParent){}
     record.calibration=(science&&science.lookupCalibration?science.lookupCalibration({objectKey:key,sourcePath:output}):null)||loadObjectMap('sci_calibrations_v1')[key]||null;
@@ -5460,8 +5049,7 @@
   function initScience() {
     if(!window.SciScientificPanel)return;
     science=window.SciScientificPanel.create({
-      byId:byId,extensionPath:extensionPath,fiji:function(){return byId('fijiPath').value.trim();},
-      requireFiji:showFijiGate,
+      byId:byId,extensionPath:extensionPath,
       info:function(){return lastSelectedItem;},busy:function(){return applyRunning||artboardPreviewRunning||panelProxyRunning||liveGeomBusy;},
       setBusy:setApplyRunning,notice:notice,footerStatus:footerStatus,appliedStatus:appliedStatus,count:function(){return lastBitmapCount;},capture:captureOperationLock,
       host:function(script){return ensureHostScript().then(function(){return evalHost(script);}).then(parseHostResult);},
@@ -5540,10 +5128,6 @@
           try {
             var bs = byId('batchSummary');
             if (bs && !batchReview) { bs.textContent = t('batchSummary'); }
-          } catch (ignore) {}
-          try {
-            if (!fijiPathValue()) { setFijiStatus('neutral', t('notConfigured')); }
-            else if (settings.fijiPath) { setFijiStatus('neutral', t('fijiConfiguredUntested')); }
           } catch (ignore) {}
           try {
             var noticeEl = byId('notice');

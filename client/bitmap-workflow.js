@@ -22,7 +22,9 @@ function recipe(input){
  ['brightness','contrast','cyanRed','magentaGreen','yellowBlue'].forEach(function(k){out[k]=number(input[k]==null?0:input[k],-100,100,k);});
  out.toneLow=number(input.toneLow==null?0:input.toneLow,0,255,'Low');out.toneHigh=number(input.toneHigh==null?255:input.toneHigh,0,255,'High');
  if(out.toneHigh<=out.toneLow){throw new Error('White point must exceed black point');}
- ['grayscale','invert','softBlur','sharpen'].forEach(function(k){out[k]=input[k]===true;});out.lut='None';
+ ['grayscale','invert','softBlur','sharpen'].forEach(function(k){out[k]=input[k]===true;});
+ var validLuts=['None','Grays','Fire','Ice','Spectrum','Glasbey'];
+ out.lut=(typeof input.lut==='string'&&validLuts.indexOf(input.lut)>=0)?input.lut:'None';
  var cs=input.channels||channelsDefault();out.channels={enabled:cs.enabled===true,components:[]};
  if(!Array.isArray(cs.components)||cs.components.length!==3){throw new Error('Exactly three RGB components required');}
  cs.components.forEach(function(c,i){
@@ -64,11 +66,11 @@ function profile(meta){
  /* TIFF (photometric/compression/extraSamples) must be top-left; JPEG EXIF Orientation (e.g. Sony camera tags 6/8) is baked by the panel preview path. */
  if(meta.orientation && meta.orientation!==1 && (meta.photometric!=null || meta.compression!=null || meta.extraSamples!=null)){throw new Error('TIFF orientation must be top-left (1); export a normalized display image first');}
  if(meta.hasMoreImages){throw new Error('Multi-page TIFF: export one merged RGB image first');}
- if(meta.bitsPerSample!==8){throw new Error('Requires an 8-bit RGB/gray display image; raw high-bit-depth data is not converted automatically');}
+ if(meta.bitsPerSample!==8&&meta.bitsPerSample!==16){throw new Error('Cannot read this TIFF ('+meta.bitsPerSample+'-bit samples). Supported: 8/16-bit gray or RGB TIFF, OME-TIFF and ImageJ TIFF.');}
  var kind=meta.colorKind;
  if(!kind){if(meta.photometric===2&&(meta.samplesPerPixel===3||meta.samplesPerPixel===4))kind='RGB';else if((meta.photometric===0||meta.photometric===1)&&meta.samplesPerPixel===1)kind='GRAY';}
  if(kind!=='RGB'&&kind!=='GRAY'){throw new Error('Unsupported or unverified image color model');}
- return {kind:kind==='RGB'?'RGB8':'GRAY8',width:meta.width,height:meta.height};
+ return {kind:kind==='RGB'?'RGB8':'GRAY8',width:meta.width,height:meta.height,bitsPerSample:meta.bitsPerSample};
 }
 function compatible(recipeValue,p){if(recipeValue.channels.enabled&&p.kind!=='RGB8'){throw new Error('RGB recoloring requires a merged RGB image');}if(recipeValue.compatibility&&recipeValue.compatibility.kind!==p.kind){throw new Error('Preset type '+recipeValue.compatibility.kind+' does not match '+p.kind);}}
 function parsePresets(text){var value=JSON.parse(text);if(!value||value.schema!=='sci-bitmap-presets'||value.version!==1||!Array.isArray(value.presets)||value.presets.length>100){throw new Error('Invalid preset file (maximum 100 presets)');}return value.presets.map(function(p){if(!p||typeof p.name!=='string'||!p.name.trim()||p.name.length>80){throw new Error('Invalid preset name');}return {name:p.name.trim(),recipe:recipe(p.recipe)};});}
@@ -84,11 +86,11 @@ function encodeTiff(image,dpi,B){
 function decodeTiff(b){
  if(b.length<8)throw new Error('Invalid TIFF');var le=b[0]===73&&b[1]===73;if(!le&&!(b[0]===77&&b[1]===77))throw new Error('Invalid TIFF');
  function u16(p){return le?b.readUInt16LE(p):b.readUInt16BE(p);}function u32(p){return le?b.readUInt32LE(p):b.readUInt32BE(p);}
- if(u16(2)!==42)throw new Error('BigTIFF needs Fiji');var p=u32(4);if(p+2>b.length)throw new Error('Invalid TIFF directory');var n=u16(p),tags={};if(n>4096||p+2+n*12+4>b.length)throw new Error('Invalid TIFF directory');
+ if(u16(2)!==42)throw new Error('BigTIFF requires built-in decoder');var p=u32(4);if(p+2>b.length)throw new Error('Invalid TIFF directory');var n=u16(p),tags={};if(n>4096||p+2+n*12+4>b.length)throw new Error('Invalid TIFF directory');
  for(var i=0;i<n;i++){var e=p+2+i*12,id=u16(e),type=u16(e+2),cnt=u32(e+4),unit=type===3?2:(type===4?4:0);if(!unit||cnt>100000)continue;var at=cnt*unit<=4?e+8:u32(e+8);if(at+cnt*unit>b.length)throw new Error('Invalid TIFF tag');tags[id]=[];for(var k=0;k<cnt;k++)tags[id].push(type===3?u16(at+k*unit):u32(at+k*unit));}
  function one(id,d){return tags[id]?tags[id][0]:d;}var w=one(256,0),h=one(257,0),spp=one(277,1),bits=tags[258]||[1];
- if(u32(p+2+n*12)!==0||one(259,1)!==1||one(262,0)!==2||one(274,1)!==1||one(284,1)!==1||one(317,1)!==1||one(339,1)!==1||[3,4].indexOf(spp)<0||bits.length!==spp||bits.some(function(x){return x!==8;})||!w||!h||w*h>100000000)throw new Error('This TIFF needs Fiji decoding');
- if(spp===4&&one(338,0)!==2)throw new Error('TIFF alpha type needs Fiji');
+ if(u32(p+2+n*12)!==0||one(259,1)!==1||one(262,0)!==2||one(274,1)!==1||one(284,1)!==1||one(317,1)!==1||one(339,1)!==1||[3,4].indexOf(spp)<0||bits.length!==spp||bits.some(function(x){return x!==8;})||!w||!h||w*h>100000000)throw new Error('This TIFF requires built-in decoder');
+ if(spp===4&&one(338,0)!==2)throw new Error('TIFF alpha type requires built-in decoder');
  var offsets=tags[273],sizes=tags[279],rows=one(278,h),out=new Uint8ClampedArray(w*h*4),row=0;
  if(!offsets||!sizes||sizes.length<offsets.length||rows<1)throw new Error('TIFF strips missing');
  for(i=0;i<offsets.length&&row<h;i++){var nr=Math.min(rows,h-row),len=nr*w*spp,start=offsets[i];if(sizes[i]<len||start+len>b.length)throw new Error('Truncated TIFF strip');for(k=0;k<nr*w;k++){var dest=(row*w+k)*4,src=start+k*spp;out[dest]=b[src];out[dest+1]=b[src+1];out[dest+2]=b[src+2];out[dest+3]=spp===4?b[src+3]:255;}row+=nr;}

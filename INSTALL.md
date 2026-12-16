@@ -59,13 +59,13 @@ https://github.com/Adobe-CEP/CEP-Resources/blob/master/CEP_11.x/Documentation/CE
 
 ## Check / 检查
 
-Start Illustrator. **Window → Extensions** or **Extensions (Legacy) → PaperFig for Illustrator**. The footer shows the installed package version. The panel opens on **Scale** and asks for a Fiji path only if a file needs it.
+Start Illustrator. **Window → Extensions** or **Extensions (Legacy) → PaperFig for Illustrator**. The footer shows the installed package version. The panel opens on **Scale** and works out of the box with no external software required.
 
-启动 Illustrator。**窗口 → 扩展** 或 **扩展（旧版）→ PaperFig for Illustrator**。页脚显示已安装包的版本。默认进入 **标尺**；只有文件需要 Fiji 时才提示配置路径。
+启动 Illustrator。**窗口 → 扩展** 或 **扩展（旧版）→ PaperFig for Illustrator**。页脚显示已安装包的版本。默认进入 **标尺**，开箱即用，无需安装 Fiji 或 Java。
 
-Fiji + Bio-Formats is optional, for files the native TIFF reader cannot open. Set the executable or the app folder (for example `Fiji.app`) under **Settings → Fiji setup**. The new launchers (`fiji-windows-x64.exe`, `fiji-macos-arm64`, `fiji-linux-x64`) and the nested macOS folder `/Applications/Fiji/Fiji.app` are found too; the older `ImageJ-*` launchers still work.
+Built-in TIFF/OME-TIFF/ImageJ decoding is included directly inside the panel (pure JS + WebAssembly). Supported formats: PNG, JPEG, GIF, BMP, and 8/16-bit TIFF, compressed OME-TIFF, BigTIFF, and ImageJ hyperstacks.
 
-Fiji + Bio-Formats 是可选的，用于原生 TIFF 读不开的文件。在 **设置 → Fiji 设置** 填写可执行文件或应用目录（例如 `Fiji.app`）。新启动器（`fiji-windows-x64.exe`、`fiji-macos-arm64`、`fiji-linux-x64`）和 macOS 的嵌套目录 `/Applications/Fiji/Fiji.app` 也能识别；旧的 `ImageJ-*` 启动器照常可用。
+面板内置纯 JS + WebAssembly 解码器，直接支持 PNG、JPEG、GIF、BMP 以及 8/16 位 TIFF、压缩 OME-TIFF、BigTIFF 和 ImageJ hyperstack。
 
 ## macOS
 

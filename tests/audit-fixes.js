@@ -118,15 +118,14 @@ test('PaperFigFileStamp.classify returns changed without throwing on missing fil
   assert.strictEqual(Stamp.classify('/nonexistent/path/for/paperfig-test.tif', 'sha256:abc123'), 'changed');
 });
 
-test('dark-select scroll guard, styles.css CEP compat, and raw-service.groovy UTF-8/null guard', () => {
+test('dark-select scroll guard, styles.css CEP compat, and Fiji-free layout', () => {
   const darkSelect = fs.readFileSync(path.join(root, 'client/dark-select.js'), 'utf8');
   assert.ok(darkSelect.includes('openMenu.contains(e.target)'), 'dark-select must ignore scroll inside openMenu');
   const css = fs.readFileSync(path.join(root, 'client/styles.css'), 'utf8');
   assert.strictEqual(/\binset\s*:/.test(css), false, 'styles.css must not use inset: shorthand (breaks CEP 9/10)');
   assert.strictEqual(/:focus-visible\b/.test(css), false, 'styles.css must not use :focus-visible (breaks CEP 9/10)');
-  const groovy = fs.readFileSync(path.join(root, 'scripts/raw-service.groovy'), 'utf8');
-  assert.ok(groovy.includes("parse(requestFile, 'UTF-8')"), 'raw-service.groovy must parse JSON as UTF-8');
-  assert.ok(groovy.includes("if (listed == null)"), 'raw-service.groovy must guard listFiles() null');
+  assert.strictEqual(fs.existsSync(path.join(root, 'scripts/raw-service.groovy')), false, 'raw-service.groovy removed in 2.0.0');
+  assert.strictEqual(fs.existsSync(path.join(root, 'client/fiji-bridge.js')), false, 'fiji-bridge.js removed in 2.0.0');
 });
 
 console.log(passed + ' audit-fix regression checks passed.');

@@ -29,9 +29,9 @@ Quit and reopen Illustrator. **Window → Extensions** or **Extensions (Legacy) 
 
 退出并重新打开 Illustrator。**窗口 → 扩展** 或 **扩展（旧版）→ PaperFig for Illustrator**。页脚显示已安装包的版本。选中链接的位图后，预览显示该图。
 
-The panel opens on **Scale**. Raw and Export are hidden by default. Show either under **Settings → Advanced features**. PaperFig asks for the Fiji path only when a file needs it; you can also set it under **Settings → Fiji setup**.
+The panel opens on **Scale**. Raw and Export are hidden by default. Show either under **Settings → Advanced features**. No Fiji or Java setup is needed.
 
-面板默认进入 **标尺**。**原始** 和 **导出** 默认隐藏，可在 **设置 → 高级功能** 打开。只有文件需要 Fiji 时才会提示设置路径，也可在 **设置 → Fiji 设置** 中填写。
+面板默认进入 **标尺**。**原始** 和 **导出** 默认隐藏，可在 **设置 → 高级功能** 打开。无需配置 Fiji 或 Java。
 
 ## 3. Tabs / 各页
 
@@ -49,7 +49,7 @@ The top stays put: preview, **Apply / Refresh / Reset**, **Artboard preview / Ca
 | **Label / 标签** | Editable A/B/C labels with reusable styles. 可编辑图版标签与可复用样式。 |
 | **Raw / 原始** | uint8/uint16 planes, histograms, group range lock. uint8/uint16、直方图、组范围锁定。 |
 | **Export / 导出** | Optional batch and file format controls. 可选批量与格式设置。 |
-| **⚙ Settings / 设置** | Fixed button at the right of the tab bar; advanced tabs and Fiji path. 标签栏右侧固定按钮；高级页开关和 Fiji 路径。 |
+| **⚙ Settings / 设置** | Fixed button at the right of the tab bar; show or hide advanced tabs. 标签栏右侧固定按钮；高级页开关。 |
 
 Sliders update the preview only. **Apply** writes a full-resolution 8-bit display file and relinks. Undo with Ctrl/Cmd+Z. Raw files on disk are not modified.
 
@@ -71,9 +71,9 @@ Presets store intensity and RGB colors. They do not store crop, rotation, or pat
 
 ## 5. Raw / 原始
 
-Set **Raw source** and click **Load channels**. Use an uncompressed OME-TIFF when you can. Otherwise set Fiji on the Settings tab and use Bio-Formats.
+Set **Raw source** and click **Load channels**. Supports TIFF, compressed OME-TIFF (including multi-series), BigTIFF, ImageJ hyperstacks, and unlabelled multi-page Z stacks directly via the built-in WASM decoder. Proprietary formats (CZI/ND2/LIF) should be exported to OME-TIFF first.
 
-设置原始文件并点 **加载通道**。能用未压缩 OME-TIFF 就用它。否则在设置页配置 Fiji，通过 Bio-Formats 读取。
+设置原始文件并点 **加载通道**。内置 WASM 解码器直接支持 TIFF、压缩 OME-TIFF（含单文件多 series）、BigTIFF、ImageJ hyperstack 和无标签多页 Z 堆栈。专有格式（CZI/ND2/LIF）请先导出为单文件 OME-TIFF。
 
 Choose series, Z, and T (starting at 0). Keep one or two channels if you need to. Set low, high, color, and gamma. **Lock group ranges** uses one range for the batch and does not autoscale each image.
 
@@ -152,13 +152,9 @@ Formats: PNG, JPEG, or uncompressed RGBA8 TIFF. DPI is print metadata, not spati
 
 格式为 PNG、JPEG 或未压缩 RGBA8 TIFF。DPI 只写入打印元数据，不是空间标定。
 
-**Fiji setup (Settings tab):** path to the executable or the app folder, then **Detect** or **Test connection**. Install Bio-Formats in Fiji when a file needs it. Ordinary RGB JPG/PNG and many simple TIFFs do not need Fiji.
+**Supported TIFF formats:** Uncompressed, LZW, Deflate, PackBits, and JPEG-compressed TIFF; 8-bit and 16-bit grayscale or RGB/RGBA; striped, tiled, planar, predictor, BigTIFF, OME-TIFF, and ImageJ hyperstacks. No external Fiji or Java installation is required.
 
-**Supported Fiji (Windows):** Fiji from July 2023 onward, with either launcher: `ImageJ-win64.exe` (Java 8) or `fiji-windows-x64.exe` (Jaunch, with its bundled Java 8 or 21). A Fiji without bundled Java needs `JAVA_HOME` set to the Java that Fiji needs; current Fiji needs Java 21. The first time, PaperFig finds a launch method that works with your Fiji and remembers it. **Test connection** checks again. Older Fiji that still has `ImageJ-win64.exe` usually works but is not tested. macOS and Linux use the same order but are not tested.
-
-**Fiji 设置（设置页）：** 填写可执行文件或应用目录，然后点 **检测** 或 **测试连接**。需要时在 Fiji 里安装 Bio-Formats。普通 RGB JPG/PNG 和许多简单 TIFF 不必配置 Fiji。
-
-**支持的 Fiji（Windows）：** 2023 年 7 月及以后的 Fiji，两种启动器都可以：`ImageJ-win64.exe`（Java 8），或 `fiji-windows-x64.exe`（Jaunch，用自带的 Java 8 或 21）。不带 Java 的 Fiji 需要把 `JAVA_HOME` 设为该 Fiji 要求的 Java，当前 Fiji 要求 Java 21。第一次使用时，PaperFig 会找出适合你这个 Fiji 的启动方式并记住；**测试连接** 会重新检查。仍带 `ImageJ-win64.exe` 的更老 Fiji 一般也能用，但没有测试。macOS 和 Linux 用同样的顺序，但没有测试。
+**支持的 TIFF 格式：** 无压缩、LZW、Deflate、PackBits、JPEG 压缩 TIFF；8/16 位灰度或 RGB/RGBA；strips/tiles、planar、predictor、BigTIFF、OME-TIFF 与 ImageJ hyperstack。无需安装外部 Fiji 或 Java。
 
 ## 10. Notes / 说明
 

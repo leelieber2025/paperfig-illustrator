@@ -117,7 +117,33 @@
         var le = h[0] === 73;
         function u16(buf, p) { return le ? buf.readUInt16LE(p) : buf.readUInt16BE(p); }
         function u32(buf, p) { return le ? buf.readUInt32LE(p) : buf.readUInt32BE(p); }
-        if (u16(h, 2) !== 42) { return null; } // BigTIFF requires a dedicated decoder.
+        var magic = u16(h, 2);
+        if (magic === 43 && h.length >= 16) {
+          function u64(buf, p) {
+            var lo = le ? buf.readUInt32LE(p) : buf.readUInt32BE(p + 4);
+            var hi = le ? buf.readUInt32LE(p + 4) : buf.readUInt32BE(p);
+            return hi * 4294967296 + lo;
+          }
+          off = u64(h, 8);
+          var bCount = u64(read(off, 8), 0), bEntry, bTag, bType, bN, bUnit, bValOff, bBuf, bVal;
+          if (bCount > 4096) { return null; }
+          meta = {};
+          for (i = 0; i < bCount; i += 1) {
+            bEntry = read(off + 8 + i * 20, 20);
+            bTag = u16(bEntry, 0);
+            if ([256,257,258,277,262,259,274,338].indexOf(bTag) === -1) { continue; }
+            bType = u16(bEntry, 2); bN = u64(bEntry, 4);
+            bUnit = bType === 3 ? 2 : (bType === 4 ? 4 : (bType === 1 ? 1 : (bType === 16 ? 8 : 0)));
+            if (!bUnit || bN < 1) { continue; }
+            bValOff = bUnit * bN > 8 ? u64(bEntry, 12) : off + 8 + i * 20 + 12;
+            bBuf = read(bValOff, bUnit);
+            bVal = bType === 3 ? u16(bBuf, 0) : (bType === 4 ? u32(bBuf, 0) : (bType === 16 ? u64(bBuf, 0) : bBuf[0]));
+            meta[{256:'width',257:'height',258:'bitsPerSample',277:'samplesPerPixel',262:'photometric',259:'compression',274:'orientation',338:'extraSamples'}[bTag]] = bVal;
+          }
+          meta.hasMoreImages = u64(read(off + 8 + bCount * 20, 8), 0) !== 0;
+          if (!meta.samplesPerPixel) { meta.samplesPerPixel = 1; }
+        } else {
+        if (magic !== 42) { return null; }
         off = u32(h, 4);
         var count = u16(read(off, 2), 0), entry, tag, type, n, value, valueOff, unit;
         if (count > 4096) { return null; }
@@ -137,6 +163,7 @@
         }
         meta.hasMoreImages=u32(read(off+2+count*12,4),0)!==0;
         if(!meta.samplesPerPixel)meta.samplesPerPixel=1;
+        }
       }
       if (!meta || !(meta.width > 0 && meta.height > 0)) { return null; }
       meta.mtimeMs = st.mtimeMs != null ? Number(st.mtimeMs) : Number(st.mtime);

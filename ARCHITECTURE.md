@@ -9,8 +9,9 @@
 - `client/scientific-panel.js` — raw controls, calibration, scale presets, raw batch.
 - `client/scientific-core.js` — uint8/uint16 mapping, histograms, TIFF/OME reader, calibration math.
 - `client/histogram-view.js` — histogram drawing.
-- `client/raw-bridge.js` — Fiji task queue. No TCP listener.
-- `scripts/raw-service.groovy` — headless Bio-Formats, one plane, raw little-endian export.
+- `client/tiff-decoder.js`, `client/tiff-worker.js`, `client/tiff-metadata.js` — built-in `tiff-wasm` (WebAssembly) TIFF/OME-TIFF/ImageJ decoder with Blob Worker and main-thread fallback.
+- `client/image-ops.js`, `client/luts.js` — ImageJ-compatible Gaussian Blur, Unsharp Mask, and named lookup tables (`Grays`, `Fire`, `Ice`, `Spectrum`, `Glasbey`).
+- `client/raw-bridge.js` — pure JS/WASM raw TIFF/OME-TIFF/ImageJ loader queue. No external process or TCP listener.
 - `jsx/bitmap.jsx` — host script. The tail after `/* Scientific geometry` is the same text as `jsx/science.jsx`.
 - `jsx/science.jsx` — four-corner fit and vector lines. Edit it, then keep the host tail identical.
 
@@ -36,8 +37,9 @@ Not in this panel: projection, CLAHE, raw spatial filters, multi-file datasets.
 - `client/scientific-panel.js`：原始通道、标定、标尺预设、原始批量。
 - `client/scientific-core.js`：uint8/uint16 映射、直方图、TIFF/OME 读取、标定计算。
 - `client/histogram-view.js`：只负责画直方图。
-- `client/raw-bridge.js`：Fiji 任务队列。没有 TCP 监听。
-- `scripts/raw-service.groovy`：无界面 Bio-Formats，单平面，小端原始导出。
+- `client/tiff-decoder.js`、`client/tiff-worker.js`、`client/tiff-metadata.js`：内置 `tiff-wasm`（WebAssembly）TIFF / OME-TIFF / ImageJ 解码器，支持 Blob Worker 与主线程回退。
+- `client/image-ops.js`、`client/luts.js`：与 ImageJ 一致的高斯模糊、Unsharp Mask 及命名 LUT（`Grays`、`Fire`、`Ice`、`Spectrum`、`Glasbey`）。
+- `client/raw-bridge.js`：纯 JS/WASM 原始数据加载队列。无外部进程，无 TCP 监听。
 - `jsx/bitmap.jsx`：宿主脚本。`/* Scientific geometry` 之后的文本与 `jsx/science.jsx` 相同。
 - `jsx/science.jsx`：四角贴合和矢量线。修改后须与宿主脚本的对应尾部保持一致。
 
