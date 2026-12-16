@@ -1,5 +1,14 @@
 # Changelog / 变更记录
 
+## 1.3.1
+
+- TIFF files open with either launcher that ships in a current Fiji on Windows. A saved path of `fiji-windows-x64.exe` stays on that Jaunch launcher. `ImageJ-win64.exe` still works. JPG still does not use Fiji.
+- Jaunch was started with `-macro`. That build treats `-macro` as a macro file name (`macros\-macro`) and cancels. Jaunch macros now start as `--headless`, the macro path, and the argument. The macro writes its success marker to a file when it finishes. This launcher is a Windows GUI program, so its console output is empty, and it still exits 0 when the macro fails. No marker file means the macro failed.
+- On Jaunch, the raw Bio-Formats service starts with Fiji's bundled Java: `java -Djava.awt.headless=true -cp jars\*;jars\bio-formats\*;plugins\* org.scijava.launcher.ClassLauncher net.imagej.Main --ij2 --headless --run`. `ImageJ-win64.exe` still uses `--ij2 --headless --console --run` and still returns macro text.
+- Windows 上当前 Fiji 自带的两个启动器都能打开 TIFF。保存的路径如果是 `fiji-windows-x64.exe`，就继续用这个 Jaunch 启动器。`ImageJ-win64.exe` 仍然可用。JPG 仍不经过 Fiji。
+- Jaunch 以前带 `-macro` 启动。该版本会把 `-macro` 当成宏文件名（`macros\-macro`）然后取消。现在 Jaunch 的宏以 `--headless`、宏路径和参数启动。宏正常结束时把成功标记写进文件。这个启动器是 Windows 图形程序，控制台输出是空的，而且宏失败时退出码仍是 0。没有标记文件就是失败。
+- Jaunch 上的原始 Bio-Formats 服务改由 Fiji 自带的 Java 启动：`java -Djava.awt.headless=true -cp jars\*;jars\bio-formats\*;plugins\* org.scijava.launcher.ClassLauncher net.imagej.Main --ij2 --headless --run`。`ImageJ-win64.exe` 仍使用 `--ij2 --headless --console --run`，并且仍返回宏文本。
+
 ## 1.3.0
 
 - Host scripts no longer parse panel JSON with `eval`. Injected code is rejected, and control characters round-trip.
