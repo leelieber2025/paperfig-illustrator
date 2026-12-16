@@ -1,5 +1,5 @@
 // PaperFig for Illustrator panel proxy template (reference). Runtime generates a temp .ijm
-// with concrete paths. Original; now AGPL-3.0.
+// with concrete paths. Original; now GPL-3.0.
 // Purpose (0.2.8): LAST resort when Canvas cannot open (complex TIFF) and AI imageCapture
 // both fail — or for complex (16-bit / multi-channel) sources. Order is
 // file→Canvas → AI capture → Fiji proxy. Preferred simple path: CEP reads

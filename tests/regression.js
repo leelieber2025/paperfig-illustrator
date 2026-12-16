@@ -40,8 +40,9 @@ try {
  new vm.Script(panelMain);new vm.Script(panelMarquee);new vm.Script(fs.readFileSync(path.join(root,'client/bitmap-output.js'),'utf8'));new vm.Script(fs.readFileSync(path.join(root,'client/file-stamp.js'),'utf8'));new vm.Script(host);
  function extract(name){const start=panel.indexOf('  function '+name+'(');assert(start>=0);const end=panel.indexOf('\n  function ',start+1);return panel.slice(start,end<0?undefined:end);}
  const px={Math,Number,String,Uint8ClampedArray,Core,blurScratch:{}};vm.createContext(px);
- ['clampTone','toneRange','tonePointsTouched','colorBalanceGains','brightnessContrastRange','ijPath','escapeIjString','generateApplyMacro'].forEach(n=>vm.runInContext(extract(n),px));
+ ['clampTone','toneRange','tonePointsTouched','colorBalanceGains','brightnessContrastRange','ijPath','escapeIjString','ijPathString','generateApplyMacro'].forEach(n=>vm.runInContext(extract(n),px));
  test('Fiji export encoding honors PNG/JPEG/TIFF and preview remains TIFF',()=>{for(const [format,expected] of [['PNG','PNG'],['JPEG','Jpeg'],['TIFF','Tiff']]){let macro=px.generateApplyMacro('/in.tif','/out',{format,toneLow:0,toneHigh:255});assert(macro.includes('saveAs("'+expected+'"'));assert(!macro.includes('channels=1 slices=1'));}assert(px.generateApplyMacro('/in','/out',{format:'PNG',previewMaxEdge:100,toneLow:0,toneHigh:255}).includes('saveAs("Tiff"'));});
+ test('Fiji macros write non-ASCII paths with fromCharCode (Java 8 reads .ijm in the system code page)',()=>{const m=px.generateApplyMacro('C:\\数据\\in.tif','C:\\out\\a"b.png',{format:'PNG',toneLow:0,toneHigh:255});assert(m.includes('open("C:/" + fromCharCode(25968,25454) + "/in.tif");'),m);assert(m.includes('saveAs("PNG", "C:/out/a\\"b.png");'));assert(/^[\x00-\x7e]*$/.test(m.replace(/—/g,'')));});
  test('Controller writes use locked host entry point',()=>{assert(!/evalHost\('replaceSelectedWithFile/.test(panel));assert(!/evalHost\('previewPlaceSelected/.test(panel));assert(!/evalScript\('restoreOriginalLink/.test(panel));});
  test('0.5.6 Apply hot path has zero backup/copy/restore',()=>{
    const wf=panel.slice(panel.indexOf('function workflowApply'), panel.indexOf('function presets()'));

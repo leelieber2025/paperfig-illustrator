@@ -56,7 +56,10 @@
     function start() {
       if (service && !service.dead) { return service; }
       if (service && service.dir) { cleanup(service.dir); }
-      var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paperfig-engine-'));
+      /* The script path goes to Fiji on the command line. Keep it ASCII (see
+       * SciBitmapFiji.asciiWorkRoot): Java 8 garbles a Chinese temp path there. */
+      var workRoot = (root.SciBitmapFiji && root.SciBitmapFiji.asciiWorkRoot) ? root.SciBitmapFiji.asciiWorkRoot() : os.tmpdir();
+      var dir = fs.mkdtempSync(path.join(workRoot, 'paperfig-engine-'));
       try {
         var script = path.join(dir, 'engine.groovy');
         var code = fs.readFileSync(path.join(extensionPath, 'scripts/raw-service.groovy'), 'utf8');
@@ -77,7 +80,7 @@
           spec = { command: exe, args: legacyArgs };
         }
         var proc = cp.spawn(spec.command, spec.args,
-          { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, { PAPERFIG_INBOX: dir }) });
+          { windowsHide: true, cwd: dir, env: Object.assign({}, (typeof process !== 'undefined' && process.env) || {}, spec.env || {}, { PAPERFIG_INBOX: dir }) });
         service = { dir: dir, proc: proc, dead: false, log: '' };
         var own = service;
         function log(b) { own.log = (own.log + b.toString()).slice(-12000); }
@@ -184,7 +187,8 @@
     function submit(req) {
       return submitOnce(req).catch(function (e) {
         if (e && e.retry) {
-          if (service && !service.dead) { try { service.proc.kill(); } catch (ignore) {} service.dead = true; }
+          /* Same as timeout and stop(): end the whole tree, or the legacy launcher's child Java stays. */
+          if (service && !service.dead) { service.dead = true; killProcTree(service.proc, true); }
           return submitOnce(req).catch(function (e2) {
             throw (e2 && e2.retry) ? new Error('Fiji service restarted during request; try again.') : e2;
           });

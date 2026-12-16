@@ -1,5 +1,5 @@
 // PaperFig for Illustrator apply / preview template (reference). Runtime generates a temp .ijm
-// with concrete paths. Original; now AGPL-3.0.
+// with concrete paths. Original; now GPL-3.0.
 // Order: open → crop → [preview: Scale max-edge] → color balance (RGB multiply) →
 //        grayscale → tone (Low/High black/white points override B/C) →
 //        Invert → Soft Gaussian (sigma 0.8) → light Unsharp Mask →

@@ -15,6 +15,7 @@ const always = [
   'tests/advanced-tabs.js',
   'tests/label-scale.js',
   'tests/fiji-launcher.js',
+  'tests/fiji-robustness.js',
   'tests/audit-fixes.js'
 ];
 const optional = [

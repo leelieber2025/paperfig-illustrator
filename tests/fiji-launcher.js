@@ -55,9 +55,11 @@ test('Windows Jaunch raw service uses bundled java; ImageJ-win64.exe stays on --
  assert.notEqual(spec.command,jaunch);
  assert.notEqual(spec.command,legacy);
  assert.equal(spec.args[0],'-Djava.awt.headless=true');
- assert.equal(spec.args[1],'-cp');
- assert.deepEqual(spec.args[2].split(path.delimiter),[path.join(home,'jars','*'),path.join(home,'jars','bio-formats','*'),path.join(home,'plugins','*')]);
- assert.deepEqual(spec.args.slice(3),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run',script]);
+ const cpAt=spec.args.indexOf('-cp');
+ assert(cpAt>0);
+ assert(spec.args.includes('-Dimagej.dir='+home)&&spec.args.includes('-Dij.dir='+home));
+ assert.deepEqual(spec.args[cpAt+1].split(path.delimiter),[path.join(home,'jars','*'),path.join(home,'jars','bio-formats','*'),path.join(home,'plugins','*')]);
+ assert.deepEqual(spec.args.slice(cpAt+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run',script]);
  assert(!spec.args.includes('-macro')&&!spec.args.includes('--console')&&!spec.args.includes('-batch'));
  const leg=F.launchSpec(legacy,'script',script);
  assert.equal(leg.command,path.resolve(legacy));
@@ -78,7 +80,7 @@ test('macOS Jaunch root is Contents and prefers the native JDK',()=>{
  assert.equal(F.fijiInstallRoot(exe),contents);
  const spec=F.launchSpec(exe,'script','/tmp/engine.groovy');
  assert.equal(spec.command,arm);
- assert.deepEqual(spec.args.slice(3),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run','/tmp/engine.groovy']);
+ assert.deepEqual(spec.args.slice(spec.args.indexOf('-cp')+2),['org.scijava.launcher.ClassLauncher','net.imagej.Main','--ij2','--headless','--run','/tmp/engine.groovy']);
 });
 }finally{fs.rmSync(base,{recursive:true,force:true});}
 console.log('\n'+count+' Fiji launcher checks passed.');

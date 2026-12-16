@@ -82,8 +82,87 @@
     return jaunch ? ['--headless', file] : ['--headless', '--console', '-macro', file];
   }
 
-  function ijQuote(value) {
-    return '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  /* An ImageJ macro string expression for any text. Fiji on Java 8 reads a .ijm
+   * file in the system code page (GBK on Chinese Windows), so UTF-8 text such as
+   * a Chinese folder name is garbled. Non-ASCII characters go through
+   * fromCharCode(), which reads the same in every code page. */
+  function ijString(value) {
+    var s = String(value == null ? '' : value);
+    var parts = [];
+    var lit = '';
+    var codes = [];
+    var i;
+    var c;
+    function flushLit() {
+      if (lit) { parts.push('"' + lit + '"'); lit = ''; }
+    }
+    function flushCodes() {
+      while (codes.length) { parts.push('fromCharCode(' + codes.splice(0, 64).join(',') + ')'); }
+    }
+    for (i = 0; i < s.length; i += 1) {
+      c = s.charCodeAt(i);
+      if (c >= 0x20 && c <= 0x7e) {
+        flushCodes();
+        lit += c === 0x5c ? '\\\\' : (c === 0x22 ? '\\"' : s.charAt(i));
+      } else {
+        flushLit();
+        codes.push(c);
+      }
+    }
+    flushLit();
+    flushCodes();
+    return parts.length ? parts.join(' + ') : '""';
+  }
+
+  function isAsciiPath(value) {
+    return /^[\x20-\x7e]*$/.test(String(value || ''));
+  }
+
+  /* Folder for files whose path goes to Fiji on the command line (macro copies,
+   * the raw service script). Both Windows launchers garble non-ASCII arguments on
+   * Java 8, so a macro under C:\Users\<Chinese name>\AppData\Local\Temp is
+   * not found. When the temp folder is not ASCII, use an ASCII shared folder. */
+  var asciiRootCache = '';
+  function asciiWorkRoot() {
+    var tmp = os.tmpdir();
+    var env = (typeof process !== 'undefined' && process.env) || {};
+    var candidates;
+    var i;
+    var dir;
+    var probe;
+    if (isAsciiPath(tmp)) { return tmp; }
+    if (asciiRootCache && exists(asciiRootCache)) { return asciiRootCache; }
+    if (process.platform === 'win32') {
+      candidates = [
+        env.ProgramData || env.PROGRAMDATA || env.ALLUSERSPROFILE,
+        env.PUBLIC,
+        (env.SystemDrive || env.SYSTEMDRIVE || 'C:') + '\\'
+      ];
+    } else {
+      candidates = ['/tmp', '/var/tmp'];
+    }
+    for (i = 0; i < candidates.length; i += 1) {
+      if (!candidates[i] || !isAsciiPath(candidates[i])) { continue; }
+      dir = path.join(candidates[i], 'PaperFig', 'tmp');
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        probe = path.join(dir, '.probe-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
+        fs.writeFileSync(probe, '1');
+        fs.unlinkSync(probe);
+        asciiRootCache = dir;
+        return dir;
+      } catch (ignore) {}
+    }
+    return tmp;
+  }
+
+  function outputText(stdout, stderr) {
+    var parts = [];
+    var a = String(stdout || '').replace(/^\s+|\s+$/g, '');
+    var b = String(stderr || '').replace(/^\s+|\s+$/g, '');
+    if (a) { parts.push(a); }
+    if (b) { parts.push(b); }
+    return parts.join('\n');
   }
 
   /* Appended to a copy of the macro. ImageJ does not run lines after exit() or a
@@ -93,7 +172,7 @@
     var text = String(source || '');
     var markerPath = String(markerFile || '').replace(/\\/g, '/');
     if (text.length && text.charAt(text.length - 1) !== '\n') { text += '\n'; }
-    text += 'File.saveString(' + ijQuote(marker) + ', ' + ijQuote(markerPath) + ');\n';
+    text += 'File.saveString(' + ijString(marker) + ', ' + ijString(markerPath) + ');\n';
     return text;
   }
 
@@ -125,10 +204,13 @@
     return 0;
   }
 
-  /* Fiji.app/java/<jdk>/bin/java[.exe]. The folder name changes between releases. */
-  function findBundledJava(home) {
-    var javaName = process.platform === 'win32' ? 'java.exe' : 'java';
-    var root = path.join(home, 'java');
+  function javaExeName() {
+    return process.platform === 'win32' ? 'java.exe' : 'java';
+  }
+
+  /* <root>/.../<jdk>/bin/java[.exe]. The folder name changes between releases. */
+  function scanJava(root) {
+    var javaName = javaExeName();
     var rootStat = exists(root);
     var found = [];
     var seen = {};
@@ -166,6 +248,129 @@
     return found[0];
   }
 
+  /* Fiji.app/java/<platform>/<jdk>. The SciJava app-launcher also downloads Java here. */
+  function findBundledJava(home) {
+    return scanJava(path.join(home, 'java'));
+  }
+
+  function javaInHome(dir) {
+    var names = [path.join(dir, 'bin', javaExeName())];
+    var i;
+    var st;
+    if (process.platform === 'darwin') { names.push(path.join(dir, 'Contents', 'Home', 'bin', 'java')); }
+    for (i = 0; i < names.length; i += 1) {
+      st = exists(names[i]);
+      if (st && st.isFile()) { return names[i]; }
+    }
+    return '';
+  }
+
+  /* jvm-dir in <app>/config/jaunch/fiji.cfg: the Java Fiji last chose. */
+  function cfgJavaDir(home) {
+    var files = [path.join(home, 'config', 'jaunch', 'fiji.cfg'), path.join(home, 'fiji.cfg')];
+    var i;
+    var text;
+    var m;
+    for (i = 0; i < files.length; i += 1) {
+      try { text = fs.readFileSync(files[i], 'utf8'); } catch (ignore) { continue; }
+      m = /^\s*jvm[.-]dir\s*=\s*(.+?)\s*$/m.exec(text);
+      if (m) { return cleanPath(m[1]); }
+    }
+    return '';
+  }
+
+  /* JDKs that cjdk downloaded. Jaunch lists these in jvm.toml (jvm.root-paths). */
+  function cjdkRoots() {
+    var env = (typeof process !== 'undefined' && process.env) || {};
+    var home = os ? os.homedir() : '';
+    var roots = [];
+    if (env.CJDK_CACHE_DIR) { roots.push(env.CJDK_CACHE_DIR); }
+    if (env.XDG_CACHE_HOME) { roots.push(path.join(env.XDG_CACHE_HOME, 'cjdk')); }
+    if (process.platform === 'win32') {
+      if (env.LOCALAPPDATA) { roots.push(path.join(env.LOCALAPPDATA, 'cjdk', 'cache')); }
+      if (env.USERPROFILE) { roots.push(path.join(env.USERPROFILE, 'AppData', 'Local', 'cjdk', 'cache')); }
+    } else if (process.platform === 'darwin') {
+      if (home) { roots.push(path.join(home, 'Library', 'Caches', 'cjdk')); }
+    } else if (home) {
+      roots.push(path.join(home, '.cache', 'cjdk'));
+    }
+    return roots;
+  }
+
+  /* Java for the raw service on Jaunch, in the order Jaunch itself searches:
+   * fiji.cfg, the bundled Fiji.app/java, jpackage lib/runtime, JAVA_HOME,
+   * the cjdk download cache, then java on PATH. */
+  function findJava(home) {
+    var env = (typeof process !== 'undefined' && process.env) || {};
+    var checked = [];
+    var seen = {};
+    var hit = '';
+    var i;
+    var dirs;
+    var roots;
+    var candidate;
+    var st;
+    function note(label) {
+      if (!seen[label]) { seen[label] = true; checked.push(label); }
+    }
+    function tryHome(dir) {
+      if (hit || !dir) { return; }
+      note(dir);
+      hit = javaInHome(dir);
+    }
+    function tryScan(dir) {
+      if (hit || !dir) { return; }
+      note(dir);
+      hit = scanJava(dir);
+    }
+    tryHome(cfgJavaDir(home));
+    tryScan(path.join(home, 'java'));
+    tryHome(path.join(home, 'lib', 'runtime'));
+    tryHome(env.JAVA_HOME ? cleanPath(env.JAVA_HOME) : '');
+    roots = cjdkRoots();
+    for (i = 0; i < roots.length; i += 1) { tryScan(roots[i]); }
+    if (!hit) {
+      dirs = String(env.PATH || env.Path || '').split(path.delimiter);
+      note('PATH');
+      for (i = 0; i < dirs.length && !hit; i += 1) {
+        if (!dirs[i]) { continue; }
+        candidate = path.join(cleanPath(dirs[i]), javaExeName());
+        st = exists(candidate);
+        if (st && st.isFile()) { hit = candidate; }
+      }
+    }
+    return { path: hit, checked: checked };
+  }
+
+  function nativeLibDir(home) {
+    var arch = (typeof process !== 'undefined' && process.arch) || '';
+    var names = {
+      win32: { x64: 'win64', arm64: 'win-arm64', ia32: 'win32' },
+      darwin: { x64: 'macos64', arm64: 'macos-arm64' },
+      linux: { x64: 'linux64', arm64: 'linux-arm64', ia32: 'linux32' }
+    };
+    var name = names[process.platform] && names[process.platform][arch];
+    var dir = name ? path.join(home, 'lib', name) : '';
+    var st = dir ? exists(dir) : null;
+    return st && st.isDirectory() ? dir : '';
+  }
+
+  /* Java 9+ reads JDK_JAVA_OPTIONS and Java 8 ignores it, so these opens from
+   * Fiji's jvm settings are safe for whichever Java is found. */
+  var ADD_OPENS = [
+    'java.base/java.lang', 'java.base/java.lang.invoke', 'java.base/java.lang.reflect',
+    'java.base/java.net', 'java.base/java.nio', 'java.base/java.time', 'java.base/java.util',
+    'java.base/java.util.concurrent.atomic', 'java.base/sun.nio.ch', 'java.base/sun.util.calendar',
+    'java.desktop/sun.awt', 'java.desktop/java.awt', 'java.desktop/javax.swing',
+    'java.desktop/sun.swing', 'java.desktop/com.sun.java.swing'
+  ];
+
+  function jdkJavaOptions() {
+    var env = (typeof process !== 'undefined' && process.env) || {};
+    var opts = ADD_OPENS.map(function (m) { return '--add-opens=' + m + '=ALL-UNNAMED'; }).join(' ');
+    return env.JDK_JAVA_OPTIONS ? env.JDK_JAVA_OPTIONS + ' ' + opts : opts;
+  }
+
   function wildcardClasspath(home) {
     return [
       path.join(home, 'jars', '*'),
@@ -176,33 +381,51 @@
 
   /* How to start a macro or the raw Groovy service for this executable.
    * Jaunch macros: the Jaunch exe, `--headless <macro>`.
-   * Jaunch Groovy: bundled java + ClassLauncher + net.imagej.Main --ij2 --headless --run.
+   * Jaunch Groovy: Fiji's Java + ClassLauncher + net.imagej.Main --ij2 --headless --run,
+   *   with the -D settings Jaunch passes (imagej.dir, ij.dir, plugins.dir, ...), so the
+   *   service finds Fiji even though it runs in a temp folder.
    *   `--run` on fiji-windows-x64.exe itself exits 1 and does not run the script.
    * Legacy ImageJ-*: the executable, with --console, and -macro or --ij2 --run. */
   function launchSpec(executable, mode, file) {
     var resolved = path.resolve(String(executable || ''));
     var home;
-    var javaBin;
+    var java;
     var jarsStat;
+    var libDir;
+    var args;
     if (mode === 'script' && isJaunchLauncher(resolved)) {
       home = fijiInstallRoot(resolved);
       jarsStat = exists(path.join(home, 'jars'));
       if (!jarsStat || !jarsStat.isDirectory()) {
         throw new Error('Fiji jars folder was not found for ' + resolved + '.');
       }
-      javaBin = findBundledJava(home);
-      if (!javaBin) {
-        throw new Error('Fiji bundled Java was not found under ' + path.join(home, 'java') + '. Jaunch cannot run the raw service with --run.');
+      java = findJava(home);
+      if (!java.path) {
+        throw new Error('No Java was found for Fiji. Checked: ' + java.checked.join('; ') + '. Install Fiji with its bundled Java, or set JAVA_HOME.');
       }
+      libDir = nativeLibDir(home);
+      args = [
+        '-Djava.awt.headless=true',
+        '-Dimagej.dir=' + home,
+        '-Dij.dir=' + home,
+        '-Dfiji.dir=' + home,
+        '-Dplugins.dir=' + home,
+        '-Dscijava.app.directory=' + home,
+        '-Dfiji.executable=' + resolved,
+        '-Dij.executable=' + resolved,
+        '-Dscijava.context.strict=false',
+        '-Dpython.cachedir.skip=true'
+      ];
+      if (libDir) { args.push('-Djava.library.path=' + libDir, '-Djna.library.path=' + libDir); }
       return {
-        command: javaBin,
-        args: [
-          '-Djava.awt.headless=true',
+        command: java.path,
+        args: args.concat([
           '-cp', wildcardClasspath(home),
           'org.scijava.launcher.ClassLauncher',
           'net.imagej.Main',
           '--ij2', '--headless', '--run', file
-        ]
+        ]),
+        env: { JDK_JAVA_OPTIONS: jdkJavaOptions() }
       };
     }
     return { command: resolved, args: launcherArgs(resolved, mode, file) };
@@ -320,11 +543,18 @@
     }
 
     try {
-      if (jaunchMacro) {
+      /* Jaunch needs a copy with the marker. Either launcher needs an ASCII macro
+       * path: a non-ASCII command-line argument is garbled on Java 8. */
+      if (jaunchMacro || !isAsciiPath(resolvedMacro)) {
         var stamp = Date.now().toString(36) + Math.random().toString(36).slice(2);
-        copyFile = path.join(os.tmpdir(), 'paperfig-fiji-' + stamp + '.ijm');
-        markerFile = path.join(os.tmpdir(), 'paperfig-fiji-' + stamp + '.marker');
-        fs.writeFileSync(copyFile, macroWithMarker(fs.readFileSync(resolvedMacro, 'utf8'), marker, markerFile), 'utf8');
+        var workRoot = asciiWorkRoot();
+        var source = fs.readFileSync(resolvedMacro, 'utf8');
+        copyFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.ijm');
+        if (jaunchMacro) {
+          markerFile = path.join(workRoot, 'paperfig-fiji-' + stamp + '.marker');
+          source = macroWithMarker(source, marker, markerFile);
+        }
+        fs.writeFileSync(copyFile, source, 'utf8');
         macroToRun = copyFile;
       }
       spec = launchSpec(resolvedExecutable, mode, macroToRun);
@@ -423,7 +653,7 @@
           if (markerHit) {
             resolve({ code: code, signal: signal, stdout: stdout, stderr: stderr, executable: resolvedExecutable });
           } else {
-            reject(new Error('Fiji macro did not finish (no success marker, exit ' + code + '). ' + (stderr || stdout)));
+            reject(new Error('Fiji macro did not finish (no success marker, exit ' + code + '). ' + outputText(stdout, stderr)));
           }
           return;
         }
@@ -438,7 +668,7 @@
         if (code === 0 || hasSuccess) {
           resolve({ code: code, signal: signal, stdout: stdout, stderr: stderr, executable: resolvedExecutable });
         } else {
-          reject(new Error('Fiji exited with code ' + code + '. ' + (stderr || stdout)));
+          reject(new Error('Fiji exited with code ' + code + '. ' + outputText(stdout, stderr)));
         }
       });
     });
@@ -469,6 +699,11 @@
     launchSpec: launchSpec,
     fijiInstallRoot: fijiInstallRoot,
     findBundledJava: findBundledJava,
+    findJava: findJava,
+    ijString: ijString,
+    isAsciiPath: isAsciiPath,
+    asciiWorkRoot: asciiWorkRoot,
+    outputText: outputText,
     macroWithMarker: macroWithMarker,
     testConnection: testConnection,
     runMacro: runMacro,

@@ -1,5 +1,22 @@
 # Changelog / 变更记录
 
+## 1.3.2
+
+- On Fiji's Jaunch launcher, the raw Bio-Formats service now gets the same `-D` settings Jaunch passes: `imagej.dir`, `ij.dir`, `fiji.dir`, `plugins.dir`, the native library folder, and the rest. Fiji is found even though the service runs in a temporary folder.
+- Java for that service is looked up in Jaunch's order: the Java recorded in `fiji.cfg`, Fiji's own `java` folder, `JAVA_HOME`, the cjdk download cache (`%LOCALAPPDATA%\cjdk\cache` on Windows), then `java` on PATH. A Fiji without bundled Java works when one of these has Java. If none does, the error lists every place that was checked. Java 9 and later get Fiji's `--add-opens` settings through `JDK_JAVA_OPTIONS`, which Java 8 ignores.
+- Chinese folder names work with Fiji on Java 8. That Java reads macro files in the Windows code page, not UTF-8, and both Windows launchers garble a non-ASCII macro path on the command line. Paths inside macros now use `fromCharCode` for non-ASCII characters. When the temporary folder has non-ASCII characters, such as a Chinese user name, macro files and the raw service folder go to `C:\ProgramData\PaperFig\tmp` instead. Each file is deleted after its job.
+- When Fiji fails, the error shows both its output and its error stream. Before, any text on the error stream, such as a Java warning, hid the macro's own message.
+- When the raw service is restarted for a retry, the whole Fiji process tree is ended, as on a timeout. Before, only the launcher was stopped, and its Java process could keep running.
+- The Fiji launcher errors are shown in Chinese in the Chinese interface. Fiji output that spans several lines is now translated too.
+- The headers of the bundled macros now say GPL-3.0, the project's license.
+- 在 Fiji 的 Jaunch 启动器上，原始 Bio-Formats 服务现在带上 Jaunch 自己传的 `-D` 设置：`imagej.dir`、`ij.dir`、`fiji.dir`、`plugins.dir`、本地库目录等。服务虽然在临时目录里运行，也能找到 Fiji。
+- 这个服务用的 Java 按 Jaunch 的顺序查找：`fiji.cfg` 里记录的 Java、Fiji 自带的 `java` 目录、`JAVA_HOME`、cjdk 下载缓存（Windows 上是 `%LOCALAPPDATA%\cjdk\cache`），最后是 PATH 里的 `java`。不带 Java 的 Fiji，只要其中一处有 Java 就能用。都找不到时，报错会列出所有查过的位置。Java 9 及以上通过 `JDK_JAVA_OPTIONS` 拿到 Fiji 的 `--add-opens` 设置，Java 8 会忽略它。
+- 在 Java 8 上，含中文的文件夹名也能用 Fiji。这个 Java 按 Windows 代码页读取宏文件，不按 UTF-8；Windows 上两个启动器也都会把命令行里的非 ASCII 宏路径弄乱。现在宏里的路径用 `fromCharCode` 写非 ASCII 字符。临时目录含非 ASCII 字符时（比如中文用户名），宏文件和原始服务目录改放到 `C:\ProgramData\PaperFig\tmp`，每个文件在任务结束后删除。
+- Fiji 失败时，报错同时显示它的输出和错误输出。以前只要错误输出里有内容（比如一条 Java 警告），宏自己的提示就被盖掉。
+- 原始服务为重试而重启时，会结束整个 Fiji 进程树，和超时一样。以前只结束启动器，它的 Java 进程可能留下。
+- 中文界面下，Fiji 启动器相关的报错显示为中文。多行的 Fiji 输出现在也能翻译。
+- 自带宏文件的开头注明 GPL-3.0，与项目许可证一致。
+
 ## 1.3.1
 
 - TIFF files open with either launcher that ships in a current Fiji on Windows. A saved path of `fiji-windows-x64.exe` stays on that Jaunch launcher. `ImageJ-win64.exe` still works. JPG still does not use Fiji.

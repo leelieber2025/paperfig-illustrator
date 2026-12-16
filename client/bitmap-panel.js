@@ -5,7 +5,7 @@
   var SETTINGS_KEY = 'sci_bitmap_settings';
   var PREVIEW_STATE_KEY = 'sci_bitmap_preview_by_object';
   /* Fallback only; real version is read once from extensionPath/package.json in resolvePanelVersion(). */
-  var PANEL_VERSION = '1.3.1';
+  var PANEL_VERSION = '1.3.2';
   var HOST_SCRIPT_VERSION = PANEL_VERSION;
   var POLL_MS = 1100;
   var Core = window.SciBitmapCore;
@@ -1651,6 +1651,32 @@
     return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
 
+  /* A file path as an ImageJ string expression. Non-ASCII characters become
+   * fromCharCode(...): Fiji on Java 8 reads macros in the system code page, so a
+   * Chinese folder name written as UTF-8 text is not found. */
+  function ijPathString(filePath) {
+    var s = ijPath(filePath);
+    var parts = [];
+    var lit = '';
+    var codes = [];
+    var i;
+    var c;
+    if (typeof window !== 'undefined' && window.SciBitmapFiji && window.SciBitmapFiji.ijString) { return window.SciBitmapFiji.ijString(s); }
+    for (i = 0; i < s.length; i += 1) {
+      c = s.charCodeAt(i);
+      if (c >= 0x20 && c <= 0x7e) {
+        if (codes.length) { parts.push('fromCharCode(' + codes.join(',') + ')'); codes = []; }
+        lit += escapeIjString(s.charAt(i));
+      } else {
+        if (lit) { parts.push('"' + lit + '"'); lit = ''; }
+        codes.push(c);
+      }
+    }
+    if (lit) { parts.push('"' + lit + '"'); }
+    if (codes.length) { parts.push('fromCharCode(' + codes.join(',') + ')'); }
+    return parts.length ? parts.join(' + ') : '""';
+  }
+
   function generateApplyMacro(inPath, outPath, opts) {
     var lines = [];
     var cropW = Math.max(0, Math.round(Number(opts.cropWidth) || 0));
@@ -1662,12 +1688,12 @@
     var gains;
     var dpi = Math.max(36, Math.min(2400, Number(opts.dpi) || 300));
     var lut = String(opts.lut || 'None');
-    var inEsc = escapeIjString(ijPath(inPath));
-    var outEsc = escapeIjString(ijPath(outPath));
+    var inExpr = ijPathString(inPath);
+    var outExpr = ijPathString(outPath);
 
     lines.push('// PaperFig for Illustrator generated apply macro (no rotate — Illustrator item.rotate)');
     lines.push('setBatchMode(true);');
-    lines.push('open("' + inEsc + '");');
+    lines.push('open(' + inExpr + ');');
     lines.push('getDimensions(iw,ih,nc,nz,nt); if (nc*nz*nt>1) exit("Export a single image/channel from Fiji first. Stacks are not flattened automatically.");');
 
     /* Pixel crop in source space. Geometric rotate is applied in JSX after replace. */
@@ -1741,7 +1767,7 @@
       lines.push('if (bitDepth != 8 && bitDepth != 24) run("8-bit");');
       if (fmt === 'JPEG') { lines.push('run("RGB Color");'); }
     }
-    lines.push('saveAs("' + (fmt === 'PNG' ? 'PNG' : (fmt === 'JPEG' ? 'Jpeg' : 'Tiff')) + '", "' + outEsc + '");');
+    lines.push('saveAs("' + (fmt === 'PNG' ? 'PNG' : (fmt === 'JPEG' ? 'Jpeg' : 'Tiff')) + '", ' + outExpr + ');');
     lines.push('close();');
     lines.push('print("' + (opts.previewMaxEdge ? 'SCI_BITMAP_PREVIEW_OK' : 'SCI_BITMAP_APPLY_OK') + '");');
     return lines.join('\n') + '\n';
@@ -1751,7 +1777,9 @@
     var fs = window.require('fs');
     var path = window.require('path');
     var os = window.require('os');
-    var file = path.join(os.tmpdir(), 'paperfig-apply-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.ijm');
+    /* The macro path goes to Fiji on the command line, so keep it ASCII. */
+    var dir = (window.SciBitmapFiji && window.SciBitmapFiji.asciiWorkRoot) ? window.SciBitmapFiji.asciiWorkRoot() : os.tmpdir();
+    var file = path.join(dir, 'paperfig-apply-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '.ijm');
     fs.writeFileSync(file, text, 'utf8');
     return file;
   }
@@ -3075,11 +3103,11 @@
   function generatePanelProxyMacro(inPath, outPath, maxEdge) {
     var lines = [];
     var edge = Math.max(64, Math.round(Number(maxEdge) || PREVIEW_MAX_EDGE));
-    var inEsc = escapeIjString(ijPath(inPath));
-    var outEsc = escapeIjString(ijPath(outPath));
+    var inExpr = ijPathString(inPath);
+    var outExpr = ijPathString(outPath);
     lines.push('// PaperFig for Illustrator panel proxy (complex / undecodable → PNG for canvas)');
     lines.push('setBatchMode(true);');
-    lines.push('open("' + inEsc + '");');
+    lines.push('open(' + inExpr + ');');
     lines.push('iw = getWidth(); ih = getHeight();');
     lines.push('longest = iw > ih ? iw : ih;');
     lines.push('if (longest > ' + edge + ') {');
@@ -3087,7 +3115,7 @@
     lines.push('  nh = round(ih * ' + edge + ' / longest);');
     lines.push('  run("Size...", "width=" + nw + " height=" + nh + " constrain average interpolation=Bilinear");');
     lines.push('}');
-    lines.push('saveAs("PNG", "' + outEsc + '");');
+    lines.push('saveAs("PNG", ' + outExpr + ');');
     lines.push('close();');
     lines.push('print("SCI_BITMAP_PANEL_PROXY_OK");');
     return lines.join('\n') + '\n';
@@ -5105,7 +5133,7 @@
         if(decodedFiles[key] && fs.existsSync(decodedFiles[key]))return loadImageElementFromPath(decodedFiles[key]);
         if(!settings.fijiPath){showFijiGate();throw new Error(t('errTiffNeedsFiji'));}
         if(!window.SciBitmapFiji || !window.SciBitmapFiji.runMacro)throw new Error(t('fijiBridgeFailed'));
-        var out=suggestPanelProxyOutPath(path),macro=writeTempMacro('setBatchMode(true);\nopen("'+escapeIjString(ijPath(path))+'");\ngetDimensions(w,h,c,z,t);\nif (c*z*t!=1 || (bitDepth!=24 && bitDepth!=8)) exit("Requires one RGB8 or Gray8 image");\nsaveAs("PNG", "'+escapeIjString(ijPath(out))+'");\nclose();\nprint("SCI_RGB_DECODE_OK");\n');
+        var out=suggestPanelProxyOutPath(path),macro=writeTempMacro('setBatchMode(true);\nopen('+ijPathString(path)+');\ngetDimensions(w,h,c,z,t);\nif (c*z*t!=1 || (bitDepth!=24 && bitDepth!=8)) exit("Requires one RGB8 or Gray8 image");\nsaveAs("PNG", '+ijPathString(out)+');\nclose();\nprint("SCI_RGB_DECODE_OK");\n');
         return window.SciBitmapFiji.runMacro(settings.fijiPath,macro,null,{timeoutMs:180000,successMarker:'SCI_RGB_DECODE_OK'}).then(function(result){
           if(((result.stdout||'')+'\n'+(result.stderr||'')).indexOf('SCI_RGB_DECODE_OK')<0 || !fs.existsSync(out))throw new Error(t('errFijiDecode'));
           if(sourceStamp(path)!==stamp)throw new Error(t('errSourceChangedDecode'));
