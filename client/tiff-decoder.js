@@ -25,6 +25,7 @@
   var forceMainThread = false;
   var wasmBytesCache = null;
   var mainReady = false;
+  var mainInitPromise = null;
   var workerState = null; /* { worker, url, readyPromise, nextId, pending } */
   var workerDisabled = false;
 
@@ -80,17 +81,39 @@
     }
   }
 
+  /* Main-thread fallback. Older Chromium builds, including the Chromium 99 in
+   * Illustrator's CEP 12, refuse to compile WebAssembly synchronously on the main
+   * thread when the module is larger than 4 KB ("WebAssembly.Compile is disallowed
+   * on the main thread..."). tiff-wasm initSync() compiles synchronously, so the
+   * main thread uses the asynchronous init(), which compiles with
+   * WebAssembly.instantiate. One shared promise serves concurrent callers. */
   function ensureMainThread() {
-    if (mainReady) { return; }
+    if (mainReady) { return Promise.resolve(); }
+    if (mainInitPromise) { return mainInitPromise; }
     var W = root && root.PaperFigTiffWasm;
-    if (!W) {
-      throw new Error('The built-in TIFF decoder failed to load. Reinstall PaperFig.');
+    if (!W || typeof W.init !== 'function') {
+      return Promise.reject(new Error('The built-in TIFF decoder failed to load. Reinstall PaperFig.'));
     }
-    if (!W.isReady()) {
-      var bytes = loadWasmBytes();
-      W.initSync(new Uint8Array(bytes));
+    if (W.isReady()) {
+      mainReady = true;
+      return Promise.resolve();
     }
-    mainReady = true;
+    var bytes;
+    try {
+      bytes = loadWasmBytes();
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    mainInitPromise = Promise.resolve().then(function () {
+      return W.init(new Uint8Array(bytes));
+    }).then(function () {
+      mainReady = true;
+      mainInitPromise = null;
+    }, function (err) {
+      mainInitPromise = null;
+      throw err;
+    });
+    return mainInitPromise;
   }
 
   function canUseWorker() {
@@ -221,14 +244,14 @@
         return sendWorker(st, { cmd: 'decodeDisplay', bytes: transfer.buffer }, [transfer.buffer]);
       }).catch(function (workerErr) {
         if (workerDisabled || !workerState) {
-          ensureMainThread();
-          return root.PaperFigTiffCore.decodeDisplayBytes(input);
+          return ensureMainThread().then(function () {
+            return root.PaperFigTiffCore.decodeDisplayBytes(input);
+          });
         }
         throw workerErr;
       });
     }
-    return Promise.resolve().then(function () {
-      ensureMainThread();
+    return ensureMainThread().then(function () {
       return root.PaperFigTiffCore.decodeDisplayBytes(input);
     });
   }
@@ -241,14 +264,14 @@
         return sendWorker(st, { cmd: 'decodeRaw', bytes: transfer.buffer, request: request || {} }, [transfer.buffer]);
       }).catch(function (workerErr) {
         if (workerDisabled || !workerState) {
-          ensureMainThread();
-          return root.PaperFigTiffCore.decodeRawBytes(input, request || {});
+          return ensureMainThread().then(function () {
+            return root.PaperFigTiffCore.decodeRawBytes(input, request || {});
+          });
         }
         throw workerErr;
       });
     }
-    return Promise.resolve().then(function () {
-      ensureMainThread();
+    return ensureMainThread().then(function () {
       return root.PaperFigTiffCore.decodeRawBytes(input, request || {});
     });
   }
@@ -268,12 +291,10 @@
   function init() {
     if (canUseWorker()) {
       return getWorker().then(function () { return true; }).catch(function () {
-        ensureMainThread();
-        return true;
+        return ensureMainThread().then(function () { return true; });
       });
     }
-    return Promise.resolve().then(function () {
-      ensureMainThread();
+    return ensureMainThread().then(function () {
       return true;
     });
   }

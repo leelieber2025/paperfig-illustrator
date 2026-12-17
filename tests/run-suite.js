@@ -15,6 +15,7 @@ const always = [
   'tests/advanced-tabs.js',
   'tests/label-scale.js',
   'tests/tiff-decode.js',
+  'tests/tiff-chromium-mainthread.js',
   'tests/image-ops.js',
   'tests/audit-fixes.js'
 ];
