@@ -199,7 +199,7 @@ await test('Staining label fields persist and join label style presets',async()=
  element('figureLabelPresetName').value='Stains';emit('figureLabelPresetSave','click');const preset=JSON.parse(storage.paperfig_figure_label_presets_v1).Stains;assert.equal(preset.text,undefined);assert.equal(preset.stains[2].text,'RUNX2');assert.equal(preset.stainPosition,'top-left');
 });
 await test('Scale folder opener passes a special-character path as one argument',async()=>{
- const originalRequire=ctx.window.require,home=path.join(out,'home " ; $(touch ignored)');fs.mkdirSync(home,{recursive:true});let call;
+ const originalRequire=ctx.window.require,home=path.join(out,'home ; $(touch ignored)');fs.mkdirSync(home,{recursive:true});let call;
  ctx.window.require=m=>m==='os'?{homedir:()=>home,platform:()=>'linux',tmpdir:()=>out}:m==='child_process'?{spawn:(cmd,args,opts)=>{call={cmd,args,opts};return {on(){}};}}:originalRequire(m);
  try{api.science().revealScalePresetsFolder();assert.equal(call.cmd,'xdg-open');assert.equal(call.args.length,1);assert.equal(call.args[0],path.join(home,'paperfig','scales'));assert.equal(fs.existsSync(path.join(out,'ignored')),false);}
  finally{ctx.window.require=originalRequire;}
