@@ -44,9 +44,9 @@ Quit Illustrator, unzip, and run the installer. Or copy the `paperfig` folder to
 
 ## Unsigned extensions / 未签名扩展
 
-This is not a signed ZXP. `PlayerDebugMode` follows the CEP/CSXS runtime, not the Illustrator product version. The installer sets CSXS.9–15. Example for CEP 11:
+This is not a signed ZXP. `PlayerDebugMode` follows the CEP/CSXS runtime, not the Illustrator product version. The installer sets CSXS.9–15 (Adobe Illustrator CC 2019 / v23.0 and newer; tested on Illustrator 2022–2025 / CEP 11–12). `CSXS/manifest.xml` declares `ILST 19.0+` / `CSXS 6.0+` for legacy compatibility, but versions older than CC 2019 (CSXS 9) are not tested and require setting `PlayerDebugMode` manually. Example for CEP 11:
 
-这不是已签名的 ZXP。`PlayerDebugMode` 对的是 CEP/CSXS 运行时，不是 Illustrator 的产品版本号。安装脚本写入 CSXS.9–15。以 CEP 11 为例：
+这不是已签名的 ZXP。`PlayerDebugMode` 对的是 CEP/CSXS 运行时，不是 Illustrator 的产品版本号。安装脚本写入 CSXS.9–15（对应 Adobe Illustrator CC 2019 / v23.0 及以上；实际测试版本为 Illustrator 2022–2025 / CEP 11–12）。`CSXS/manifest.xml` 为兼容旧版声明了 `ILST 19.0+` / `CSXS 6.0+`，但 CC 2019（CSXS 9）以前的版本未经测试，需要手动设置 `PlayerDebugMode`。以 CEP 11 为例：
 
 Windows registry / 注册表: `HKEY_CURRENT_USER\Software\Adobe\CSXS.11`  
 String / 字符串: `PlayerDebugMode` = `1`

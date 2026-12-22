@@ -69,12 +69,24 @@
     return c === p || c.indexOf(p.charAt(p.length - 1) === sep ? p : p + sep) === 0;
   }
 
-  function durableOutputPath(sourcePath, ext) {
+  function durableOutputPath(sourcePath, ext, options) {
     var fs = req('fs');
     var path = req('path');
     var os = req('os');
+    options = options || {};
     var dir = path.dirname(sourcePath);
     var base = path.basename(sourcePath, path.extname(sourcePath));
+    if (options.mode === 'document' && options.docPath && String(options.docPath).indexOf('session:') !== 0) {
+      try {
+        var docDir = path.dirname(String(options.docPath));
+        if (docDir && fs.existsSync(docDir)) {
+          var besideDoc = path.join(docDir, 'paperfig-out');
+          if (!fs.existsSync(besideDoc)) { fs.mkdirSync(besideDoc, { recursive: true }); }
+          fs.accessSync(besideDoc, fs.constants ? fs.constants.W_OK : 2);
+          return path.join(besideDoc, base + '_sci_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7) + ext);
+        }
+      } catch (ignoreDocDir) {}
+    }
     var temp = path.resolve(os.tmpdir());
     var resolved = path.resolve(dir);
     var realTemp = realPathLoose(temp);

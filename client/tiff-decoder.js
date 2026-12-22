@@ -236,23 +236,43 @@
     });
   }
 
-  function decodeDisplayBytes(bytes) {
+  function decodeDisplayBytes(bytes, options) {
     var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (canUseWorker()) {
       var transfer = new Uint8Array(input);
       return getWorker().then(function (st) {
-        return sendWorker(st, { cmd: 'decodeDisplay', bytes: transfer.buffer }, [transfer.buffer]);
+        return sendWorker(st, { cmd: 'decodeDisplay', bytes: transfer.buffer, options: options || null }, [transfer.buffer]);
       }).catch(function (workerErr) {
         if (workerDisabled || !workerState) {
           return ensureMainThread().then(function () {
-            return root.PaperFigTiffCore.decodeDisplayBytes(input);
+            return root.PaperFigTiffCore.decodeDisplayBytes(input, options || null);
           });
         }
         throw workerErr;
       });
     }
     return ensureMainThread().then(function () {
-      return root.PaperFigTiffCore.decodeDisplayBytes(input);
+      return root.PaperFigTiffCore.decodeDisplayBytes(input, options || null);
+    });
+  }
+
+  function readMetadataBytes(bytes) {
+    var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (canUseWorker()) {
+      var transfer = new Uint8Array(input);
+      return getWorker().then(function (st) {
+        return sendWorker(st, { cmd: 'readMetadata', bytes: transfer.buffer }, [transfer.buffer]);
+      }).catch(function (workerErr) {
+        if (workerDisabled || !workerState) {
+          return ensureMainThread().then(function () {
+            return root.PaperFigTiffCore.readMetadataBytes(input);
+          });
+        }
+        throw workerErr;
+      });
+    }
+    return ensureMainThread().then(function () {
+      return root.PaperFigTiffCore.readMetadataBytes(input);
     });
   }
 
@@ -276,15 +296,21 @@
     });
   }
 
-  function decodeDisplay(filePath) {
+  function decodeDisplay(filePath, options) {
     return readFileBytes(filePath).then(function (bytes) {
-      return decodeDisplayBytes(bytes);
+      return decodeDisplayBytes(bytes, options);
     });
   }
 
   function decodeRaw(filePath, request) {
     return readFileBytes(filePath).then(function (bytes) {
       return decodeRawBytes(bytes, request);
+    });
+  }
+
+  function readMetadata(filePath) {
+    return readFileBytes(filePath).then(function (bytes) {
+      return readMetadataBytes(bytes);
     });
   }
 
@@ -304,8 +330,10 @@
     configure: configure,
     decodeDisplay: decodeDisplay,
     decodeRaw: decodeRaw,
+    readMetadata: readMetadata,
     decodeDisplayBytes: decodeDisplayBytes,
     decodeRawBytes: decodeRawBytes,
+    readMetadataBytes: readMetadataBytes,
     terminate: terminate
   };
 }));

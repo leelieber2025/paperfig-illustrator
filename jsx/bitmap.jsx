@@ -17,7 +17,7 @@
  *   the bitmap item itself without dissolving the parent group.
  */
 
-var SCI_BITMAP_HOST_VERSION = "2.0.0";
+var SCI_BITMAP_HOST_VERSION = "2.0.1";
 if (typeof sciBitmapIdentityRegistry === "undefined") {
     var sciBitmapIdentityRegistry = { docs: [], items: [], epoch: String(new Date().getTime()) };
 }
@@ -359,6 +359,7 @@ function sciBitmapItemInfo(item, inGroup) {
         docId: doc.docId,
         docSessionId: doc.docSessionId,
         uuid: uuid,
+        imageId: sciBitmapEnsureImageId(item),
         objectKey: objectKey
     };
 }
@@ -861,6 +862,7 @@ function sciBitmapPlaceUprightCrop(item, file, pixelWidth, pixelHeight) {
         /* AI position is top-left; Y grows upward so top = cy + height/2. */
         replacement.position = [cx - newW / 2, cy + newH / 2];
         sciBitmapAssertLinkedPath(replacement, file);
+        try { sciBitmapTransferImageId(item, replacement); } catch (ignoreImgId) {}
         try {
             item.remove();
         } catch (rmErr) {
@@ -917,6 +919,7 @@ function sciBitmapPlaceReplaceExact(item, file, geomOpts) {
         replacement.position = oldPosition;
     }
     sciBitmapAssertLinkedPath(replacement, file);
+    try { sciBitmapTransferImageId(item, replacement); } catch (ignoreImgId2) {}
     try {
         item.remove();
     } catch (rmErr) {
@@ -1444,6 +1447,119 @@ function sciBitmapParseJSON(text) {
     if (at !== len) { throw new Error("Trailing characters in JSON"); }
     return val;
 }
+function sciBitmapReadImageIdTag(item) {
+    var note = "", idx, end, jsonText, parsed;
+    try { note = String(item && item.note || ""); } catch (ignore) { return null; }
+    idx = note.indexOf("SCI_IMG_ID:");
+    if (idx < 0) { return null; }
+    jsonText = note.substr(idx + 11);
+    end = jsonText.indexOf("\n");
+    if (end >= 0) { jsonText = jsonText.substr(0, end); }
+    try {
+        parsed = sciBitmapParseJSON(jsonText);
+        if (parsed && parsed.id) { return parsed; }
+    } catch (ignoreParse) {}
+    return null;
+}
+function sciBitmapWriteImageIdTag(item, id, uuid) {
+    var note = "", tag = "SCI_IMG_ID:" + sciBitmapJSON({ id: String(id), uuid: String(uuid || "") }), lines, out = [], i, replaced = false;
+    try { note = String(item && item.note || ""); } catch (ignore) { return; }
+    if (note.indexOf("SCI_IMG_ID:") >= 0) {
+        lines = note.split("\n");
+        for (i = 0; i < lines.length; i += 1) {
+            if (lines[i].indexOf("SCI_IMG_ID:") === 0) {
+                if (!replaced) { out.push(tag); replaced = true; }
+            } else {
+                out.push(lines[i]);
+            }
+        }
+        note = out.join("\n");
+    } else {
+        note = note ? (note + "\n" + tag) : tag;
+    }
+    try { item.note = note; } catch (ignoreWrite) {}
+}
+function sciBitmapRetagSiblingOverlay(parentGroup, oldId, newId) {
+    var items, i, g, noteText, prefix, parsed;
+    if (!parentGroup || parentGroup.typename !== "GroupItem") { return; }
+    try { items = parentGroup.groupItems; } catch (ignore) { return; }
+    if (!items) { return; }
+    for (i = 0; i < items.length; i += 1) {
+        g = items[i];
+        try {
+            noteText = String(g && g.note || "");
+            prefix = "";
+            if (noteText.indexOf("SCI_SCALE_V1:") === 0) { prefix = "SCI_SCALE_V1:"; }
+            else if (noteText.indexOf("SCI_FIGLABEL_V1:") === 0) { prefix = "SCI_FIGLABEL_V1:"; }
+            else if (noteText.indexOf("SCI_INSET_V1:") === 0) { prefix = "SCI_INSET_V1:"; }
+            if (prefix) {
+                parsed = sciBitmapParseJSON(noteText.substr(prefix.length));
+                if (parsed && parsed.imageId === oldId) {
+                    parsed.imageId = newId;
+                    g.note = prefix + sciBitmapJSON(parsed);
+                }
+            }
+        } catch (ignoreSib) {}
+    }
+}
+function sciBitmapEnsureImageId(item) {
+    var curUuid = "", tag, newId;
+    if (!item) { return ""; }
+    try { if (item.uuid != null) { curUuid = String(item.uuid); } } catch (ignore) {}
+    tag = sciBitmapReadImageIdTag(item);
+    if (tag && tag.id) {
+        if (curUuid && tag.uuid && tag.uuid !== curUuid) {
+            /* Duplicated item: Illustrator copied item.note onto a new uuid. Mint a fresh ID. */
+            newId = "img_" + (new Date().getTime()) + "_" + Math.floor(Math.random() * 1000000);
+            sciBitmapWriteImageIdTag(item, newId, curUuid);
+            try { sciBitmapRetagSiblingOverlay(item.parent, tag.id, newId); } catch (ignoreRetag) {}
+            return newId;
+        }
+        if (curUuid && !tag.uuid) {
+            sciBitmapWriteImageIdTag(item, tag.id, curUuid);
+        }
+        return String(tag.id);
+    }
+    newId = "img_" + (new Date().getTime()) + "_" + Math.floor(Math.random() * 1000000);
+    sciBitmapWriteImageIdTag(item, newId, curUuid);
+    return newId;
+}
+function sciBitmapTransferImageId(oldItem, newItem) {
+    var id, newUuid = "";
+    if (!oldItem || !newItem) { return ""; }
+    id = sciBitmapEnsureImageId(oldItem);
+    try { if (newItem.uuid != null) { newUuid = String(newItem.uuid); } } catch (ignore) {}
+    sciBitmapWriteImageIdTag(newItem, id, newUuid);
+    return id;
+}
+function sciBitmapGroupContainsOtherBitmap(group, item) {
+    var items, i, ch;
+    if (!group || group.typename !== "GroupItem") { return false; }
+    try { items = group.pageItems; } catch (ignore) { return false; }
+    if (!items) { return false; }
+    for (i = 0; i < items.length; i += 1) {
+        ch = items[i];
+        if (!ch || ch === item) { continue; }
+        if (ch.typename === "PlacedItem" || ch.typename === "RasterItem") { return true; }
+    }
+    return false;
+}
+function sciBitmapOverlayBelongsToOther(group, item) {
+    var p, itemParent = null;
+    if (!group || !item) { return false; }
+    try { itemParent = item.parent; } catch (ignore) {}
+    try { p = group.parent; } catch (ignore2) { return false; }
+    while (p && p.typename === "GroupItem") {
+        if (p !== itemParent && sciBitmapGroupContainsOtherBitmap(p, item)) { return true; }
+        try { p = p.parent; } catch (ignore3) { break; }
+    }
+    return false;
+}
+function sciBitmapOverlayMatches(note, imageId, objectKey, keyField) {
+    if (!note) { return false; }
+    if (note.imageId && imageId) { return note.imageId === imageId; }
+    return note[keyField || "objectKey"] === objectKey;
+}
 function sciBitmapCorners(item) {
     var box=item.boundingBox,m=sciBitmapMatrixValues(item);
     if(!box || m.length!==6) { throw new Error('This object does not expose its intrinsic placed bounds.'); }
@@ -1531,8 +1647,9 @@ function sciBitmapScaleBar(lockJson,specJson) {
             label.position=[start[0]+(end[0]-start[0])/2-label.width/2,(start[1]+end[1])/2-(s.fontSize+2)];
         }
         // The text stays upright for readability; the line follows source-X, including rotation/shear.
-        group.note='SCI_SCALE_V1:'+sciBitmapJSON({objectKey:info.objectKey,sourcePath:info.sourcePath,calibration:s.calibration,displayPixelsX:s.displayPixelsX,length:s.length,unit:s.unit,includeText:includeText,corners:p,createdAt:(new Date()).toUTCString()});
-        var old=[];for(var i=0;i<app.activeDocument.groupItems.length;i++){var g=app.activeDocument.groupItems[i];if(g===group)continue;try{if(g.note&&g.note.indexOf('SCI_SCALE_V1:')===0){var note=sciBitmapParseJSON(g.note.substr(13));if(note&&note.objectKey===info.objectKey)old.push(g);}}catch(ignore){}}
+        var imageId=sciBitmapEnsureImageId(item);
+        group.note='SCI_SCALE_V1:'+sciBitmapJSON({imageId:imageId,objectKey:info.objectKey,sourcePath:info.sourcePath,calibration:s.calibration,displayPixelsX:s.displayPixelsX,length:s.length,unit:s.unit,includeText:includeText,corners:p,createdAt:(new Date()).toUTCString()});
+        var old=[];for(var i=0;i<app.activeDocument.groupItems.length;i++){var g=app.activeDocument.groupItems[i];if(g===group)continue;if(sciBitmapOverlayBelongsToOther(g,item))continue;try{if(g.note&&g.note.indexOf('SCI_SCALE_V1:')===0){var note=sciBitmapParseJSON(g.note.substr(13));if(sciBitmapOverlayMatches(note,imageId,info.objectKey,'objectKey'))old.push(g);}}catch(ignore){}}
         if(originalParent.typename==='Layer'){
             wrapper=app.activeDocument.groupItems.add();wrapper.name='SCI image + scale';
             wrapper.move(item,ElementPlacement.PLACEBEFORE);
@@ -1698,14 +1815,16 @@ function sciBitmapFigureLabel(lockJson, specJson) {
         }
         frame.position = [x, y];
         stainCount = sciBitmapFigureStains(group, s, bounds);
-        group.note = 'SCI_FIGLABEL_V1:' + sciBitmapJSON({ objectKey: info.objectKey, sourcePath: info.sourcePath, text: text, font: s.font || '', style: s.style || 'regular', size: size, margin: margin, verticalOffset: verticalOffset, position: s.position, color: s.color, stains: s.stains || [], stainFont: s.stainFont || '', stainStyle: s.stainStyle || 'regular', stainSize: s.stainSize == null ? size : s.stainSize, stainPosition: s.stainPosition || 'top-left', stainMargin: s.stainMargin == null ? 8 : s.stainMargin, stainVerticalOffset: s.stainVerticalOffset == null ? 0 : s.stainVerticalOffset });
+        var labelImageId = sciBitmapEnsureImageId(item);
+        group.note = 'SCI_FIGLABEL_V1:' + sciBitmapJSON({ imageId: labelImageId, objectKey: info.objectKey, sourcePath: info.sourcePath, text: text, font: s.font || '', style: s.style || 'regular', size: size, margin: margin, verticalOffset: verticalOffset, position: s.position, color: s.color, stains: s.stains || [], stainFont: s.stainFont || '', stainStyle: s.stainStyle || 'regular', stainSize: s.stainSize == null ? size : s.stainSize, stainPosition: s.stainPosition || 'top-left', stainMargin: s.stainMargin == null ? 8 : s.stainMargin, stainVerticalOffset: s.stainVerticalOffset == null ? 0 : s.stainVerticalOffset });
         for (i = 0; i < app.activeDocument.groupItems.length; i++) {
             g = app.activeDocument.groupItems[i];
             if (g === group) { continue; }
+            if (sciBitmapOverlayBelongsToOther(g, item)) { continue; }
             try {
                 if (g.note && g.note.indexOf('SCI_FIGLABEL_V1:') === 0) {
                     note = sciBitmapParseJSON(g.note.substr(16));
-                    if (note && note.objectKey === info.objectKey) { old.push(g); }
+                    if (sciBitmapOverlayMatches(note, labelImageId, info.objectKey, 'objectKey')) { old.push(g); }
                 }
             } catch (ignore) {}
         }
@@ -2015,7 +2134,9 @@ function sciBitmapInset(lockJson, specJson) {
             try { sciBitmapInsetScale(group, placed, s.scaleBar); }
             catch (scaleErr) { scaleSkipped = true; }
         }
+        var insetImageId = sciBitmapEnsureImageId(item);
         group.note = 'SCI_INSET_V1:' + sciBitmapJSON({
+            imageId: insetImageId,
             parentKey: info.objectKey,
             placedPath: file.fsName,
             norm: { x: Number(norm.x), y: Number(norm.y), w: Number(norm.w), h: Number(norm.h) },
@@ -2027,7 +2148,8 @@ function sciBitmapInset(lockJson, specJson) {
         oldPaths = [];
         for (i = 0; i < old.length; i++) {
             if (old[i].group === group) { continue; }
-            if (old[i].note && old[i].note.parentKey === info.objectKey) {
+            if (sciBitmapOverlayBelongsToOther(old[i].group, item)) { continue; }
+            if (old[i].note && sciBitmapOverlayMatches(old[i].note, insetImageId, info.objectKey, 'parentKey')) {
                 if (old[i].note.placedPath) { oldPaths.push(String(old[i].note.placedPath)); }
                 try { old[i].group.remove(); } catch (ignoreOld) {}
             }

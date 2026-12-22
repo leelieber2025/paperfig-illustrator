@@ -40,6 +40,8 @@ copy_payload() {
       --exclude '__pycache__' \
       --exclude 'dist' \
       --exclude 'install' \
+      --exclude 'tests' \
+      --exclude 'scripts' \
       --exclude '.ipynb_checkpoints' \
       --exclude '_probe.js' \
       --exclude 'install.ps1' \
@@ -60,6 +62,8 @@ copy_payload() {
       --exclude='__pycache__' \
       --exclude='dist' \
       --exclude='install' \
+      --exclude='tests' \
+      --exclude='scripts' \
       --exclude='.ipynb_checkpoints' \
       --exclude='_probe.js' \
       --exclude='install.ps1' \

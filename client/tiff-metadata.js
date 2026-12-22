@@ -21,9 +21,15 @@
     m: 1000000
   };
 
+  function decodeIjEscapes(text) {
+    return String(text || '').replace(/\\u([0-9a-fA-F]{4})/g, function (_, hex) {
+      return String.fromCharCode(parseInt(hex, 16));
+    });
+  }
+
   function toUm(value, unit) {
     var v = Number(value);
-    var key = String(unit || 'µm').replace(/^\s+|\s+$/g, '');
+    var key = decodeIjEscapes(String(unit || 'µm')).replace(/^\s+|\s+$/g, '');
     if (!Object.prototype.hasOwnProperty.call(UNIT_TO_UM, key)) {
       throw new Error('Unsupported length unit: ' + key);
     }
@@ -89,7 +95,7 @@
       var line = lines[i];
       var eq = line.indexOf('=');
       if (eq > 0) {
-        kv[line.slice(0, eq).trim().toLowerCase()] = line.slice(eq + 1).trim();
+        kv[line.slice(0, eq).trim().toLowerCase()] = decodeIjEscapes(line.slice(eq + 1).trim());
       }
     }
     return kv;
@@ -334,14 +340,25 @@
           sizeZ = pageCount;
         }
       }
-      var labels = [];
-      if (first.tags && first.tags.get) {
-        labels = parseIjSliceLabels(first.tags.get(50839), first.tags.get(50838));
-      }
+      var ijSpp = first.samplesPerPixel || 1;
+      var ijPacked = false;
       var names = [];
-      for (var c = 0; c < sizeC; c += 1) {
-        var lbl = labels[c] ? String(labels[c]).split('\n')[0].trim() : '';
-        names.push(lbl || ('C' + (c + 1)));
+      if (ijSpp >= 3) {
+        if (sizeC > 1) {
+          throw new Error('Cannot read this TIFF (multi-channel packed RGB stack). Split channels in ImageJ first.');
+        }
+        ijPacked = true;
+        sizeC = 3;
+        names = ['R', 'G', 'B'];
+      } else {
+        var labels = [];
+        if (first.tags && first.tags.get) {
+          labels = parseIjSliceLabels(first.tags.get(50839), first.tags.get(50838));
+        }
+        for (var c = 0; c < sizeC; c += 1) {
+          var lbl = labels[c] ? String(labels[c]).split('\n')[0].trim() : '';
+          names.push(lbl || ('C' + (c + 1)));
+        }
       }
       var physical = parseResolutionPhysical(first, ijKv);
       return {
@@ -355,10 +372,13 @@
           sizeC: sizeC,
           sizeZ: sizeZ,
           sizeT: sizeT,
+          packedSamples: ijPacked,
           names: names,
           physical: physical,
-          /* ImageJ order: C fastest, then Z, then T */
-          ifdFor: function (ci, zi, ti) { return (ti * sizeZ + zi) * sizeC + ci; }
+          /* ImageJ order: C fastest, then Z, then T (or 1 IFD per Z/T slice for packed RGB) */
+          ifdFor: ijPacked
+            ? function (ci, zi, ti) { return ti * sizeZ + zi; }
+            : function (ci, zi, ti) { return (ti * sizeZ + zi) * sizeC + ci; }
         }]
       };
     }

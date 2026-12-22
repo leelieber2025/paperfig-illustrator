@@ -83,7 +83,7 @@
     try {
       var h = read(0, Math.min(32, st.size)), meta = null, off, i, b, marker, length;
       if (h.length >= 26 && h.slice(0, 8).toString('hex') === '89504e470d0a1a0a') {
-        meta = { width: h.readUInt32BE(16), height: h.readUInt32BE(20), bitsPerSample: h[24] || 8, colorKind: [0,4].indexOf(h[25])>=0?'GRAY':([2,6].indexOf(h[25])>=0?'RGB':'INDEXED') };
+        meta = { format: 'PNG', width: h.readUInt32BE(16), height: h.readUInt32BE(20), bitsPerSample: h[24] || 8, colorKind: [0,4].indexOf(h[25])>=0?'GRAY':([2,6].indexOf(h[25])>=0?'RGB':'INDEXED') };
       } else if (h.length >= 2 && h[0] === 255 && h[1] === 216) {
         off = 2;
         var jpegOrient = 0;
@@ -102,17 +102,17 @@
           if ([192,193,194,195,197,198,199,201,202,203,205,206,207].indexOf(marker) !== -1) {
             b = read(off, Math.min(length, 8));
             if (b.length < 8) { break; }
-            meta = { width: b.readUInt16BE(5), height: b.readUInt16BE(3), bitsPerSample: b[2], samplesPerPixel: b[7], colorKind: b[7]===3?'RGB':(b[7]===1?'GRAY':'OTHER'), orientation: jpegOrient || 1 };
+            meta = { format: 'JPEG', width: b.readUInt16BE(5), height: b.readUInt16BE(3), bitsPerSample: b[2], samplesPerPixel: b[7], colorKind: b[7]===3?'RGB':(b[7]===1?'GRAY':'OTHER'), orientation: jpegOrient || 1 };
             break;
           }
           off += length;
         }
       } else if (h.length >= 10 && /^GIF8[79]a/.test(h.toString('ascii', 0, 6))) {
-        meta = { width: h.readUInt16LE(6), height: h.readUInt16LE(8), bitsPerSample: 8 };
+        meta = { format: 'GIF', width: h.readUInt16LE(6), height: h.readUInt16LE(8), bitsPerSample: 8, colorKind: 'RGB' };
       } else if (h.length >= 26 && h[0] === 66 && h[1] === 77) {
         meta = h.readUInt32LE(14) === 12
-          ? { width: h.readUInt16LE(18), height: h.readUInt16LE(20) }
-          : { width: Math.abs(h.readInt32LE(18)), height: Math.abs(h.readInt32LE(22)) };
+          ? { format: 'BMP', width: h.readUInt16LE(18), height: h.readUInt16LE(20), bitsPerSample: 8, colorKind: 'RGB' }
+          : { format: 'BMP', width: Math.abs(h.readInt32LE(18)), height: Math.abs(h.readInt32LE(22)), bitsPerSample: 8, colorKind: 'RGB' };
       } else if (h.length >= 8 && (h.toString('ascii', 0, 2) === 'II' || h.toString('ascii', 0, 2) === 'MM')) {
         var le = h[0] === 73;
         function u16(buf, p) { return le ? buf.readUInt16LE(p) : buf.readUInt16BE(p); }
@@ -127,7 +127,7 @@
           off = u64(h, 8);
           var bCount = u64(read(off, 8), 0), bEntry, bTag, bType, bN, bUnit, bValOff, bBuf, bVal;
           if (bCount > 4096) { return null; }
-          meta = {};
+          meta = { format: 'TIFF' };
           for (i = 0; i < bCount; i += 1) {
             bEntry = read(off + 8 + i * 20, 20);
             bTag = u16(bEntry, 0);

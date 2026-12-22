@@ -61,8 +61,10 @@
   /**
    * Decode single-page TIFF for RGB workflow display as RGBA8.
    * Supports 8-bit & 16-bit gray/RGB/RGBA, compressed/tiled/planar/BigTIFF.
+   * options.displayRange: optional { min, max } (or { mins: [...], maxs: [...] }) to fix 16->8 mapping.
    */
-  function decodeDisplayBytes(bytes) {
+  function decodeDisplayBytes(bytes, options) {
+    options = options || {};
     var W = getWasm();
     var Meta = getMeta();
     var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -88,6 +90,7 @@
       var rSpp = raster.samplesPerPixel;
       var data = raster.data;
       var rgba = new Uint8ClampedArray(n * 4);
+      var displayRange = null;
       var i, p;
 
       if (info.bitsPerSample === 8) {
@@ -109,28 +112,66 @@
         }
       } else {
         /* 16-bit -> 8-bit per ImageJ ShortProcessor.create8BitImage */
+        var fixedRange = options.displayRange && typeof options.displayRange === 'object' ? options.displayRange : null;
         var ijRange = Meta.parseIjDisplayRange(info.description);
         var chCount = rSpp >= 3 ? 3 : 1;
         var mins = new Float64Array(chCount);
         var scales = new Float64Array(chCount);
+        var perChannel = [];
+        var dataMins = new Float64Array(chCount);
+        var dataMaxs = new Float64Array(chCount);
+        var mode = 'auto';
         var c;
         for (c = 0; c < chCount; c += 1) {
+          var dLo = 65535;
+          var dHi = 0;
+          for (i = 0; i < n; i += 1) {
+            var dv = data[i * rSpp + c];
+            if (dv < dLo) { dLo = dv; }
+            if (dv > dHi) { dHi = dv; }
+          }
+          dataMins[c] = dLo;
+          dataMaxs[c] = dHi;
           var lo, hi;
-          if (ijRange) {
+          if (fixedRange && isFinite(Number(fixedRange.min)) && isFinite(Number(fixedRange.max)) && Number(fixedRange.max) >= Number(fixedRange.min)) {
+            mode = 'fixed';
+            lo = Number(fixedRange.min);
+            hi = Number(fixedRange.max);
+          } else if (fixedRange && Array.isArray(fixedRange.mins) && Array.isArray(fixedRange.maxs) && isFinite(Number(fixedRange.mins[c])) && isFinite(Number(fixedRange.maxs[c])) && Number(fixedRange.maxs[c]) >= Number(fixedRange.mins[c])) {
+            mode = 'fixed';
+            lo = Number(fixedRange.mins[c]);
+            hi = Number(fixedRange.maxs[c]);
+          } else if (ijRange) {
+            mode = 'imagej';
             lo = ijRange.min;
             hi = ijRange.max;
           } else {
-            lo = 65535;
-            hi = 0;
-            for (i = 0; i < n; i += 1) {
-              var v = data[i * rSpp + c];
-              if (v < lo) { lo = v; }
-              if (v > hi) { hi = v; }
-            }
+            mode = 'auto';
+            lo = dLo;
+            hi = dHi;
           }
           mins[c] = lo;
           scales[c] = hi === lo ? 1 : (256 / (hi - lo));
+          perChannel.push({ min: lo, max: hi, dataMin: dLo, dataMax: dHi });
         }
+        var overallMin = perChannel[0].min;
+        var overallMax = perChannel[0].max;
+        var overallDataMin = perChannel[0].dataMin;
+        var overallDataMax = perChannel[0].dataMax;
+        for (c = 1; c < chCount; c += 1) {
+          if (perChannel[c].min < overallMin) { overallMin = perChannel[c].min; }
+          if (perChannel[c].max > overallMax) { overallMax = perChannel[c].max; }
+          if (perChannel[c].dataMin < overallDataMin) { overallDataMin = perChannel[c].dataMin; }
+          if (perChannel[c].dataMax > overallDataMax) { overallDataMax = perChannel[c].dataMax; }
+        }
+        displayRange = {
+          mode: mode,
+          min: overallMin,
+          max: overallMax,
+          dataMin: overallDataMin,
+          dataMax: overallDataMax,
+          perChannel: perChannel
+        };
         if (rSpp === 1) {
           var m0 = mins[0], sc0 = scales[0];
           for (i = 0, p = 0; i < n; i += 1, p += 4) {
@@ -155,7 +196,39 @@
         height: h,
         bitsPerSample: info.bitsPerSample,
         samplesPerPixel: rSpp,
+        displayRange: displayRange,
         data: rgba
+      };
+    } finally {
+      reader.close();
+    }
+  }
+
+  /**
+   * Read TIFF/OME-TIFF/ImageJ physical calibration metadata without decoding pixels.
+   */
+  function readMetadataBytes(bytes) {
+    var W = getWasm();
+    var Meta = getMeta();
+    var input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var reader = W.openTiff(input, { maxPixels: MAX_PIXELS });
+    try {
+      var pageCount = reader.pageCount;
+      var pageInfos = [];
+      for (var pi = 0; pi < pageCount; pi += 1) {
+        var pg = reader.page(pi);
+        var inf = pg.info;
+        if (pi === 0) { inf = Object.assign({}, inf, { tags: pg.tags }); }
+        pageInfos.push(inf);
+      }
+      var ds = Meta.inspectDataset(pageInfos);
+      var ser = ds.series && ds.series[0];
+      return {
+        kind: ds.kind,
+        reader: ds.reader,
+        width: ser ? ser.sizeX : 0,
+        height: ser ? ser.sizeY : 0,
+        physical: (ser && ser.physical) || {}
       };
     } finally {
       reader.close();
@@ -243,8 +316,8 @@
             var exact = bits === 16 ? new Uint16Array(count) : new Uint8Array(count);
             exact.set(r.data.subarray(0, count));
             planes.push(exact);
-          } else if (c === 0 && r.samplesPerPixel >= ser.sizeC) {
-            /* Packed RGB OME page holding all channels in one IFD */
+          } else if (c === 0 && (r.samplesPerPixel === ser.sizeC || (r.samplesPerPixel === 4 && ser.sizeC === 3))) {
+            /* Packed RGB/RGBA OME page holding all channels in one IFD */
             for (var sc = 0; sc < ser.sizeC; sc += 1) {
               var sArr = bits === 16 ? new Uint16Array(count) : new Uint8Array(count);
               for (var si = 0; si < count; si += 1) { sArr[si] = r.data[si * r.samplesPerPixel + sc]; }
@@ -252,9 +325,7 @@
             }
             break;
           } else {
-            var ch0 = bits === 16 ? new Uint16Array(count) : new Uint8Array(count);
-            for (var ji = 0; ji < count; ji += 1) { ch0[ji] = r.data[ji * r.samplesPerPixel]; }
-            planes.push(ch0);
+            throw new Error('Cannot read this TIFF (unexpected multi-sample plane with ' + r.samplesPerPixel + ' samples per pixel for ' + ser.sizeC + ' channels). Split channels first.');
           }
         }
       }
@@ -295,7 +366,7 @@
           return;
         }
         if (msg.cmd === 'decodeDisplay') {
-          var res = decodeDisplayBytes(new Uint8Array(msg.bytes));
+          var res = decodeDisplayBytes(new Uint8Array(msg.bytes), msg.options);
           self.postMessage({ id: id, ok: true, result: res }, [res.data.buffer]);
           return;
         }
@@ -303,6 +374,11 @@
           var raw = decodeRawBytes(new Uint8Array(msg.bytes), msg.request);
           var transfers = raw.planes.map(function (p) { return p.buffer; });
           self.postMessage({ id: id, ok: true, result: raw }, transfers);
+          return;
+        }
+        if (msg.cmd === 'readMetadata') {
+          var metaRes = readMetadataBytes(new Uint8Array(msg.bytes));
+          self.postMessage({ id: id, ok: true, result: metaRes });
           return;
         }
         throw new Error('Unknown worker command: ' + msg.cmd);
@@ -314,6 +390,7 @@
 
   return {
     decodeDisplayBytes: decodeDisplayBytes,
-    decodeRawBytes: decodeRawBytes
+    decodeRawBytes: decodeRawBytes,
+    readMetadataBytes: readMetadataBytes
   };
 }));

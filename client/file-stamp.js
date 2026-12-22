@@ -38,6 +38,11 @@
     return stamp;
   }
 
+  function quickMetaStamp(filePath) {
+    var times = fileTimes(filePath);
+    return 'meta:' + times.size + ':' + times.mtime + ':' + times.ctime + ':' + (times.ino || 0) + ':' + (times.dev || 0);
+  }
+
   function contentStamp(filePath, fresh) {
     var fs = req('fs');
     var crypto = req('crypto');
@@ -150,6 +155,7 @@
   }
 
   var api = {
+    quickMetaStamp: quickMetaStamp,
     contentStamp: contentStamp,
     contentStampAsync: contentStampAsync,
     classify: classify,

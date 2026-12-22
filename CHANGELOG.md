@@ -1,5 +1,26 @@
 # Changelog / 变更记录
 
+## 2.0.1
+
+- 16-bit TIFF display range transparency and batch consistency: single-page 16-bit TIFFs now display their 16→8 mapping range in the preview status, warn when auto-stretching without ImageJ `min`/`max`, and record `displayRange` in `.json` processing records. RGB batch processing automatically applies a single unified `[min, max]` range across all 16-bit TIFFs in the batch to preserve inter-image intensity differences.
+- Fixed Inset after Batch Apply using the unadjusted original image by resetting the applied baseline (`rerootAppliedBaseline`) after batch replacement.
+- Fixed scale bars, figure labels, and insets duplicating after Apply or Save As, and prevented updating an image's scale bar from deleting a duplicated image's scale bar; per-image calibration now persists across Save As via stable `SCI_IMG_ID` tracking.
+- Fixed ImageJ RGB stacks in the Raw tab dropping green and blue channels (now unpacked into `R`, `G`, `B`, and unexpected multi-sample layouts fail with a clear error).
+- Fixed CSP in `client/index.html` blocking `blob:` Web Workers (`worker-src 'self' blob:`) so TIFF decoding runs off the main thread.
+- Fixed ImageJ pixel calibration on uncompressed single-frame ImageJ TIFFs and `\u00B5m` unit escapes, and unified OME-TIFF default channel names (`C1`, `C2`, ...) across compressed and uncompressed files.
+- Fixed GIF, BMP, and indexed/low-bit PNG opening in the RGB workflow without misleading TIFF errors.
+- Added calibration save failure error reporting when `localStorage` is full, lightweight stat-based selection checks (`quickMetaStamp`) to avoid UI lag on large files, a **Next to document (`paperfig-out`)** output location option, and direct TIFF calibration probing in the Scale tab even when the Raw tab is hidden.
+- Excluded `tests` and `scripts` from macOS source installs (`install.sh`), documented tested Illustrator/CSXS versions in `INSTALL.md`, expanded CI to Linux/Windows/macOS, updated devDependencies (`npm audit` clean), and added regression tests in `tests/audit-2.0.1.js`.
+- 16 位 TIFF 显示范围透明化与批量一致性：预览状态栏显示 16→8 映射范围，无 ImageJ `min`/`max` 走自动拉伸时给出提示，`.json` 记录保存 `displayRange`；RGB 批量处理多张 16 位 TIFF 时自动采用整批统一的 `[min, max]` 范围，保留图间强度差异。
+- 修复批量应用后再做放大插图仍读取未调整原图的问题（批量替换后同步重设基线 `rerootAppliedBaseline`）。
+- 修复标尺、标签与插图在再次应用或另存为后重复，以及更新原图标尺时误删副本标尺的问题；另存为后按图保存的标定也能通过持久化 `SCI_IMG_ID` 保持对应。
+- 修复 ImageJ RGB 堆栈在「原始」页丢失绿、蓝通道的问题（完整解出 `R`、`G`、`B`，异常多样本布局明确报错）。
+- 修复 `client/index.html` 的 CSP 拦截 `blob:` Worker 的问题（加入 `worker-src 'self' blob:`），恢复后台线程解码 TIFF。
+- 修复未压缩单张 ImageJ TIFF 与 `\u00B5m` 单位转义导致像素标定读不到的问题，并统一压缩与未压缩 OME-TIFF 的默认通道名（`C1`、`C2`…）。
+- 修复 GIF、BMP 及索引色/低位深 PNG 无法打开及误报 TIFF 错误的问题。
+- 新增 `localStorage` 写满时的标定保存失败提示、选图阶段免全文件哈希（`quickMetaStamp`）、导出页「保存到文档旁边（`paperfig-out`）」选项，以及标尺页直接读取 TIFF 空间标定。
+- 修复 macOS 源码安装脚本（`install.sh`）排除 `tests` 与 `scripts`，在 `INSTALL.md` 写明实测最低版本，CI 扩展为 Linux/Windows/macOS 三平台，修复开发依赖审计告警，并新增 `tests/audit-2.0.1.js` 回归测试。
+
 ## 2.0.0
 
 - Removed all Fiji / Java / Bio-Formats external dependencies. PaperFig now runs completely self-contained inside the Illustrator CEP panel with no external software to install or configure.

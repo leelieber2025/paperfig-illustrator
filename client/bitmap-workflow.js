@@ -63,10 +63,22 @@ function mapChannels(data,cs,view){
 }
 function profile(meta){
  if(!meta||!meta.width||!meta.height){throw new Error('Cannot verify image dimensions/type');}
+ var isTiff=meta.format==='TIFF'||meta.photometric!=null||meta.compression!=null||meta.extraSamples!=null;
  /* TIFF (photometric/compression/extraSamples) must be top-left; JPEG EXIF Orientation (e.g. Sony camera tags 6/8) is baked by the panel preview path. */
- if(meta.orientation && meta.orientation!==1 && (meta.photometric!=null || meta.compression!=null || meta.extraSamples!=null)){throw new Error('TIFF orientation must be top-left (1); export a normalized display image first');}
+ if(meta.orientation && meta.orientation!==1 && isTiff){throw new Error('TIFF orientation must be top-left (1); export a normalized display image first');}
  if(meta.hasMoreImages){throw new Error('Multi-page TIFF: export one merged RGB image first');}
- if(meta.bitsPerSample!==8&&meta.bitsPerSample!==16){throw new Error('Cannot read this TIFF ('+meta.bitsPerSample+'-bit samples). Supported: 8/16-bit gray or RGB TIFF, OME-TIFF and ImageJ TIFF.');}
+ /* GIF, BMP, and indexed/low-bit PNG are decoded to RGBA8 natively by Canvas. */
+ if(meta.format==='GIF'||meta.format==='BMP'){
+  return {kind:'RGB8',width:meta.width,height:meta.height,bitsPerSample:8,format:meta.format};
+ }
+ if(meta.format==='PNG'&&(meta.colorKind==='INDEXED'||[1,2,4,8,16].indexOf(meta.bitsPerSample)>=0)){
+  var pngKind=meta.colorKind==='GRAY'?'GRAY8':'RGB8';
+  return {kind:pngKind,width:meta.width,height:meta.height,bitsPerSample:meta.bitsPerSample,format:'PNG'};
+ }
+ if(meta.bitsPerSample!==8&&meta.bitsPerSample!==16){
+  if(isTiff){throw new Error('Cannot read this TIFF ('+meta.bitsPerSample+'-bit samples). Supported: 8/16-bit gray or RGB TIFF, OME-TIFF and ImageJ TIFF.');}
+  throw new Error('Unsupported image bit depth ('+meta.bitsPerSample+'-bit).');
+ }
  var kind=meta.colorKind;
  if(!kind){if(meta.photometric===2&&(meta.samplesPerPixel===3||meta.samplesPerPixel===4))kind='RGB';else if((meta.photometric===0||meta.photometric===1)&&meta.samplesPerPixel===1)kind='GRAY';}
  if(kind!=='RGB'&&kind!=='GRAY'){throw new Error('Unsupported or unverified image color model');}

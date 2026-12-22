@@ -91,7 +91,7 @@ The panel reads the selected image’s original pixel dimensions automatically. 
 
 Methods / 方式:
 
-- **Raw metadata · µm/px** / **原始元数据 · µm/px**
+- **Raw metadata · µm/px** / **原始元数据 · µm/px** (automatically probed from linked OME-TIFF / ImageJ TIFF even when the Raw tab is hidden / 即使隐藏「原始」页，选中 OME-TIFF 或 ImageJ TIFF 时也会自动读取其中的空间标定)
 - **Two points on a known-length line (any direction)** / **已知长度线段的两端（任意方向）**
 
 Pick / 拾取:
@@ -148,9 +148,13 @@ Select several images. Click **1 · Review selection**, then **2 · Apply checke
 
 多选图像。点 **1 · 审查选区**，再点 **2 · 应用勾选**。同一组参数，不裁剪、不旋转。嵌入图跳过。**停止** 取消正在提交的这一批。
 
-Formats: PNG, JPEG, or uncompressed RGBA8 TIFF. DPI is print metadata, not spatial calibration.
+Formats: PNG, JPEG, or uncompressed RGBA8 TIFF. DPI is print metadata, not spatial calibration. **Output location** defaults to **Auto** (next to the source file, or local `paperfig-out` when the source is on Desktop, Downloads, or a cloud folder); choose **Next to document (paperfig-out)** to keep generated links next to a saved `.ai` file for easier sharing.
 
-格式为 PNG、JPEG 或未压缩 RGBA8 TIFF。DPI 只写入打印元数据，不是空间标定。
+格式为 PNG、JPEG 或未压缩 RGBA8 TIFF。DPI 只写入打印元数据，不是空间标定。**输出位置** 默认 **自动**（源文件旁，若源文件在桌面/下载/云盘则写到本机 `paperfig-out`）；需要把 `.ai` 连同链接图一起发给别人时，可选 **保存到文档旁边（paperfig-out）**。
+
+**16-bit TIFF in the RGB workflow:** Single-page 16-bit TIFFs use the ImageJ `min`/`max` display range when present; without it, PaperFig maps each image's `[min, max]` to 8-bit, displays the range in the preview status with a warning, and records `displayRange` in the `.json` sidecar. When batch-processing multiple 16-bit TIFFs in **Export → Batch**, PaperFig automatically applies a single unified `[min, max]` range across the batch so inter-image intensity differences are preserved (or use the **Raw** tab with **Lock group ranges**).
+
+**RGB 流程中的 16 位 TIFF：** 单页 16 位 TIFF 优先使用文件内 ImageJ 的 `min`/`max` 显示范围；没有该范围时，按本图 `[min, max]` 映射到 8 位，在预览状态栏显示所用范围并提示，同时将 `displayRange` 写入 `.json` 处理记录。在 **导出 → 多图统一处理** 中批量处理多张 16 位 TIFF 时，面板会自动计算整批统一的 `[min, max]` 范围，避免抹掉图间强度差异（也可在 **原始** 页使用 **锁定组范围**）。
 
 **Supported TIFF formats:** Uncompressed, LZW, Deflate, PackBits, and JPEG-compressed TIFF; 8-bit and 16-bit grayscale or RGB/RGBA; striped, tiled, planar, predictor, BigTIFF, OME-TIFF, and ImageJ hyperstacks. No external Fiji or Java installation is required.
 

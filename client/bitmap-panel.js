@@ -5,7 +5,7 @@
   var SETTINGS_KEY = 'sci_bitmap_settings';
   var PREVIEW_STATE_KEY = 'sci_bitmap_preview_by_object';
   /* Fallback only; real version is read once from extensionPath/package.json in resolvePanelVersion(). */
-  var PANEL_VERSION = '2.0.0';
+  var PANEL_VERSION = '2.0.1';
   var HOST_SCRIPT_VERSION = PANEL_VERSION;
   var POLL_MS = 1100;
   var Core = window.SciBitmapCore;
@@ -240,6 +240,9 @@
     readInsetStyleSettings();
     settings.format = byId('format').value;
     settings.dpi = Number(byId('dpi').value) || 300;
+    if (byId('outputLocation')) {
+      settings.outputLocation = byId('outputLocation').value === 'document' ? 'document' : 'auto';
+    }
   }
 
   function saveSettingsNow() {
@@ -343,6 +346,9 @@
     populateInsetStyle();
     byId('format').value = settings.format;
     byId('dpi').value = settings.dpi;
+    if (byId('outputLocation')) {
+      byId('outputLocation').value = settings.outputLocation === 'document' ? 'document' : 'auto';
+    }
     updateAdjustmentDisplay();
     updateCropOverlay();
   }
@@ -1551,7 +1557,13 @@
    */
   function isSlowRelinkDir(dir) { return window.PaperFigOutput.isSlowRelinkDir(dir); }
   function durableFallbackDir() { return window.PaperFigOutput.durableFallbackDir(); }
-  function durableOutputPath(sourcePath, ext) { return window.PaperFigOutput.durableOutputPath(sourcePath, ext); }
+  function durableOutputPath(sourcePath, ext) {
+    var docPath = (lastSelectedItem && lastSelectedItem.docId && String(lastSelectedItem.docId).indexOf('session:') !== 0)
+      ? lastSelectedItem.docId
+      : '';
+    var mode = (settings && settings.outputLocation === 'document') ? 'document' : 'auto';
+    return window.PaperFigOutput.durableOutputPath(sourcePath, ext, { mode: mode, docPath: docPath });
+  }
 
   function suggestPreviewOutPath(sourcePath) {
     var path = window.require('path');
@@ -2615,7 +2627,8 @@
   /* Rasterize adjusted pixels only (no disk write). Used by warm + Apply. */
   function rasterizeWithCanvas(inPath, opts) {
     opts = opts || {};
-    return loadWorkflowImage(inPath).then(function (img) {
+    var decodeOpts = opts.displayRange ? { displayRange: opts.displayRange } : null;
+    return loadWorkflowImage(inPath, decodeOpts).then(function (img) {
       var srcW = img.naturalWidth || img.width;
       var srcH = img.naturalHeight || img.height;
       var maxEdge = Number(opts.previewMaxEdge) || 0;
@@ -2785,21 +2798,23 @@
     } catch (e) { return; }
     token = ++applyReadyWarmToken;
     setTimeout(function() {
-      var stamp, profile, mp, live;
+      var profile, mp, live;
       if (token !== applyReadyWarmToken || applyRunning) { return; }
       try {
-        stamp = sourceStamp(source);
         profile = verifiedProfile(source, opts);
         mp = (profile.width * profile.height) / 1e6;
         if (mp > APPLY_WARM_MAX_MP) { return; }
-        live = tryRasterizeFromLivePreview(source, opts);
-        if (live) {
-          storeApplyReady(source, stamp, opts, live);
-          return;
-        }
-        rasterizeWithCanvas(source, opts).then(function(raster) {
-          if (token !== applyReadyWarmToken) { return; }
-          storeApplyReady(source, stamp, opts, raster);
+        window.PaperFigFileStamp.contentStampAsync(source).then(function(stamp) {
+          if (token !== applyReadyWarmToken || applyRunning) { return; }
+          live = tryRasterizeFromLivePreview(source, opts);
+          if (live) {
+            storeApplyReady(source, stamp, opts, live);
+            return;
+          }
+          return rasterizeWithCanvas(source, opts).then(function(raster) {
+            if (token !== applyReadyWarmToken) { return; }
+            storeApplyReady(source, stamp, opts, raster);
+          });
         }).catch(function() { /* warm is best-effort */ });
       } catch (ignore) {}
     }, 120);
@@ -2911,6 +2926,12 @@
         setImageSizeHint(natW, natH);
       }
       buildPreviewBaseFromImage(img);
+      var dr = img && img._paperfigDisplayRange ? img._paperfigDisplayRange : null;
+      var drSuffix = '';
+      if (dr) {
+        var modeLbl = dr.mode === 'imagej' ? t('displayRangeModeImageJ') : (dr.mode === 'fixed' ? t('displayRangeModeFixed') : t('displayRangeModeAuto'));
+        drSuffix = ' \u00b7 ' + t('displayRangeTag', { min: Math.round(dr.min), max: Math.round(dr.max), mode: modeLbl });
+      }
       if (isAi) {
         previewMatchesArtboard = true;
         previewBakedExif = false;
@@ -2927,7 +2948,7 @@
           }
         }
         setPreviewStatus((opts.statusNote || t('statusAiCapture')) +
-          t('metaArtboardCropMaps'));
+          t('metaArtboardCropMaps') + drSuffix);
       } else if (opts.orientToArtboard || previewNeedsArtboardOrient()) {
         bakeArtboardOrientIntoPreview();
         if (!previewMatchesArtboard) {
@@ -2936,16 +2957,19 @@
         setPreviewStatus((opts.statusNote || t('statusCanvas')) +
           (previewMatchesArtboard
             ? (previewBakedExif ? t('metaArtboardCropMaps') : t('metaDisplayTransformCrop'))
-            : t('statusSourceOrient')));
+            : t('statusSourceOrient')) + drSuffix);
       } else {
         previewMatchesArtboard = false;
         previewBakedExif = false;
         /* EXIF / geom mismatch: orient only when preview disagrees with artboard. */
         if (ensurePreviewMatchesArtboardOrient(img, filePath)) {
-          setPreviewStatus((opts.statusNote || t('statusCanvas')) + t('metaArtboardCropMaps'));
+          setPreviewStatus((opts.statusNote || t('statusCanvas')) + t('metaArtboardCropMaps') + drSuffix);
         } else {
-          setPreviewStatus((opts.statusNote || t('statusCanvas')) + t('statusSourceOrient'));
+          setPreviewStatus((opts.statusNote || t('statusCanvas')) + t('statusSourceOrient') + drSuffix);
         }
+      }
+      if (dr && dr.mode === 'auto') {
+        notice(t('warn16BitAutoStretch', { min: Math.round(dr.min), max: Math.round(dr.max) }));
       }
       syncTransformBoxSize(); updateCropOverlay();
       if(opts.rememberItem) { rememberPanelPreview(opts.rememberItem,opts.rememberMethod||'canvas',filePath); }
@@ -4078,7 +4102,7 @@
       'grayscale', 'invert', 'softBlur', 'sharpen', 'lut'
     ];
     var cropIds = ['cropLeft', 'cropTop', 'cropWidth', 'cropHeight'];
-    var settingIds = ['format', 'dpi', 'rotateAngle'];
+    var settingIds = ['format', 'dpi', 'outputLocation', 'rotateAngle'];
     var i;
     setAdjustKind(savedAdjustKind());
     if (byId('adjustKindFluor')) {
@@ -4505,7 +4529,7 @@
   var W=window.SciBitmapWorkflow;
   var RECIPE_MAP_KEY='sci_bitmap_recipes_v1', PRESETS_KEY='sci_bitmap_presets_v1';
   var draftKey='', draftPath='', drafts={}, batchReview=null, batchStop=false, batchBusy=false;
-  var decodedFiles={}, decodedOrder=[];
+  var decodedFiles={}, decodedOrder=[], lastDisplayRangeByPath={};
   function syncChannelColorPresetPressed(wrap, hex) {
     if (!wrap) return;
     var h = String(hex || '').toLowerCase();
@@ -4710,23 +4734,38 @@
     if(p.width*p.height>64000000)throw new Error(t('errTooManyMp'));
     if(opts)W.compatible(W.recipe(opts),p);return p;
   }
-  function loadWorkflowImage(path) {
+  function quickMetaStamp(p) {
+    return (window.PaperFigFileStamp && window.PaperFigFileStamp.quickMetaStamp)
+      ? window.PaperFigFileStamp.quickMetaStamp(p)
+      : sourceStamp(p);
+  }
+  function loadWorkflowImage(path, decodeOpts) {
     return Promise.resolve().then(function(){
       verifiedProfile(path);
       if(!/\.tiff?$/i.test(path))return loadImageElementFromPath(path);
-      var fs=window.require('fs'),stamp=sourceStamp(path),key=path+'|'+stamp;
+      var fs=window.require('fs'),stamp=quickMetaStamp(path);
+      var drOpt=decodeOpts&&decodeOpts.displayRange?decodeOpts.displayRange:null;
+      var rangeKey=drOpt?(String(drOpt.min)+':'+String(drOpt.max)):'';
+      var key=path+'|'+stamp+(rangeKey?'|'+rangeKey:'');
       if(decodedFiles[key])return decodedFiles[key];
-      return new Promise(function(resolve,reject){fs.readFile(path,function(e,b){if(e)return reject(e);try {
-        var im=W.decodeTiff(b),c=document.createElement('canvas');c.width=im.width;c.height=im.height;var x=c.getContext('2d'),d=x.createImageData(im.width,im.height);d.data.set(im.data);x.putImageData(d,0,0);resolve(c);
-      }catch(error){resolve(null);}});}).then(function(c){
+      return new Promise(function(resolve,reject){
+        if(drOpt){resolve(null);return;}
+        fs.readFile(path,function(e,b){if(e)return reject(e);try {
+          var im=W.decodeTiff(b),c=document.createElement('canvas');c.width=im.width;c.height=im.height;var x=c.getContext('2d'),d=x.createImageData(im.width,im.height);d.data.set(im.data);x.putImageData(d,0,0);resolve(c);
+        }catch(error){resolve(null);}});
+      }).then(function(c){
         if(c)return c;
         if(decodedFiles[key])return decodedFiles[key];
         if(!window.PaperFigTiff || !window.PaperFigTiff.decodeDisplay)throw new Error(t('errDecoderInit'));
-        return window.PaperFigTiff.decodeDisplay(path).then(function(im){
-          if(sourceStamp(path)!==stamp)throw new Error(t('errSourceChangedDecode'));
+        return window.PaperFigTiff.decodeDisplay(path, decodeOpts || null).then(function(im){
+          if(quickMetaStamp(path)!==stamp)throw new Error(t('errSourceChangedDecode'));
           var cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
           var ctx2=cv.getContext('2d'),id2=ctx2.createImageData(im.width,im.height);
           id2.data.set(im.data);ctx2.putImageData(id2,0,0);
+          if(im.displayRange){
+            cv._paperfigDisplayRange=im.displayRange;
+            lastDisplayRangeByPath[path]=im.displayRange;
+          }
           decodedFiles[key]=cv;
           var existingIdx=decodedOrder.indexOf(key);
           if(existingIdx>=0)decodedOrder.splice(existingIdx,1);
@@ -4737,9 +4776,11 @@
       });
     });
   }
-  function recipeSidecar(source,output,opts,profile,key) {
+  function recipeSidecar(source,output,opts,profile,key,displayRange) {
     var fs=window.require('fs');
+    var dr=displayRange||(opts&&opts.displayRange)||lastDisplayRangeByPath[source]||null;
     var record={schema:'sci-bitmap-processing-record',version:1,software:'PaperFig for Illustrator '+PANEL_VERSION,role:'display-derivative',createdAt:new Date().toISOString(),objectKey:key,source:source,sourceStamp:sourceStamp(source),output:output,image:profile,recipe:W.recipe(opts),crop:{left:opts.cropLeft||0,top:opts.cropTop||0,width:opts.cropWidth||0,height:opts.cropHeight||0},export:{format:opts.format,dpi:opts.format==='TIFF'?opts.dpi:null},pipeline:'per-channel levels → RGB additive mapping → color gains → gray → tone → invert → blur → sharpen → lut',status:'prepared'};
+    if(dr){record.displayRange=dr;}
     /* Lineage: when the input is itself a PaperFig output, link to its record. */
     try{if(fs.existsSync(source+'.json')){var up=JSON.parse(fs.readFileSync(source+'.json','utf8'));if(up&&up.output===source&&(up.schema==='sci-bitmap-processing-record'||up.schema==='sci-raw-display')){record.parent={path:source,record:source+'.json',recordSha256:fileSha256(source+'.json'),source:up.source||null,origin:(up.parent&&up.parent.origin)||up.source||null};}}}catch(ignoreParent){}
     record.calibration=(science&&science.lookupCalibration?science.lookupCalibration({objectKey:key,sourcePath:output}):null)||loadObjectMap('sci_calibrations_v1')[key]||null;
@@ -4923,12 +4964,42 @@
             if(previewRec && previewRec.previewFile===item.sourcePath)throw new Error(t('errCancelPreviewBatch'));
             row.source=sourceFor(item.objectKey,item.sourcePath);row.profile=verifiedProfile(row.source,opts);row.stamp=sourceStamp(row.source);
             return loadWorkflowImage(row.source);
-          }).then(function(im){var scale=Math.min(48/im.width,42/im.height);row.thumb.width=Math.max(1,Math.round(im.width*scale));row.thumb.height=Math.max(1,Math.round(im.height*scale));row.thumb.getContext('2d').drawImage(im,0,0,row.thumb.width,row.thumb.height);row.valid=true;row.check.checked=true;batchText(row,t('batchReadyRow',{kind:row.profile.kind,w:row.profile.width,h:row.profile.height}));}).catch(function(e){batchText(row,t('batchSkipped',{msg:localizeMsg(e.message)}));});
+          }).then(function(im){row.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:null;var scale=Math.min(48/im.width,42/im.height);row.thumb.width=Math.max(1,Math.round(im.width*scale));row.thumb.height=Math.max(1,Math.round(im.height*scale));row.thumb.getContext('2d').drawImage(im,0,0,row.thumb.width,row.thumb.height);row.valid=true;row.check.checked=true;batchText(row,t('batchReadyRow',{kind:row.profile.kind,w:row.profile.width,h:row.profile.height}));}).catch(function(e){batchText(row,t('batchSkipped',{msg:localizeMsg(e.message)}));});
         });
       });return chain;
     }).then(function(){
+      /* Compute a uniform 16->8 display range across all 16-bit TIFFs in the batch
+       * so inter-image intensity differences are preserved instead of per-image auto-stretch. */
+      var rows16=batchReview.rows.filter(function(rw){return rw.valid&&rw.displayRange;});
+      var thumbChain=Promise.resolve();
+      if(rows16.length>=2){
+        var gMin=Infinity, gMax=-Infinity;
+        rows16.forEach(function(rw){
+          var dMin=rw.displayRange.dataMin!=null?rw.displayRange.dataMin:rw.displayRange.min;
+          var dMax=rw.displayRange.dataMax!=null?rw.displayRange.dataMax:rw.displayRange.max;
+          if(dMin<gMin)gMin=dMin;
+          if(dMax>gMax)gMax=dMax;
+        });
+        if(isFinite(gMin)&&isFinite(gMax)&&gMax>=gMin){
+          batchReview.opts.displayRange={mode:'fixed',min:gMin,max:gMax};
+          rows16.forEach(function(rw){
+            thumbChain=thumbChain.then(function(){
+              return loadWorkflowImage(rw.source,{displayRange:batchReview.opts.displayRange}).then(function(im){
+                rw.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:batchReview.opts.displayRange;
+                var sc=Math.min(48/im.width,42/im.height);
+                rw.thumb.width=Math.max(1,Math.round(im.width*sc));
+                rw.thumb.height=Math.max(1,Math.round(im.height*sc));
+                rw.thumb.getContext('2d').drawImage(im,0,0,rw.thumb.width,rw.thumb.height);
+              }).catch(function(){});
+            });
+          });
+        }
+      }
+      return thumbChain;
+    }).then(function(){
       var r=batchReview.opts;
-      byId('batchSummary').textContent=t('batchReviewedSummary',{n:batchReview.rows.length,brightness:r.brightness,contrast:r.contrast,toneLow:r.toneLow,toneHigh:r.toneHigh,colors:((r.channels.enabled||W.levelsTouched(r.channels)||r.channels.components.some(function(c){return !c.visible;}))?t('batchColorsRgb',{detail:r.channels.components.map(function(c){return c.color+' ['+c.low+'–'+c.high+']'+(c.visible?'':' hidden');}).join(', ')}):t('batchColorsOriginal')),format:r.format});
+      var rangeSuffix=r.displayRange?t('batchUnified16Bit',{min:Math.round(r.displayRange.min),max:Math.round(r.displayRange.max)}):'';
+      byId('batchSummary').textContent=t('batchReviewedSummary',{n:batchReview.rows.length,brightness:r.brightness,contrast:r.contrast,toneLow:r.toneLow,toneHigh:r.toneHigh,colors:((r.channels.enabled||W.levelsTouched(r.channels)||r.channels.components.some(function(c){return !c.visible;}))?t('batchColorsRgb',{detail:r.channels.components.map(function(c){return c.color+' ['+c.low+'–'+c.high+']'+(c.visible?'':' hidden');}).join(', ')}):t('batchColorsOriginal')),format:r.format})+rangeSuffix;
       notice(t('batchReady'));
     }).catch(function(e){notice(e.message,'error');}).then(function(){batchBusy=false;setApplyRunning(false);byId('cancelBatchBtn').disabled=true;syncBatchButtons();});
   }
@@ -4944,7 +5015,7 @@
     var review=batchReview,rows=review.rows.filter(function(r){return r.valid&&r.check.checked;});
     if(!rows.length){notice(t('checkOneReady'));return;}
     batchBusy=true;batchStop=false;setApplyRunning(true);byId('cancelBatchBtn').disabled=false;
-    var report={schema:'sci-bitmap-batch-report',version:1,createdAt:new Date().toISOString(),recipe:review.opts,results:[]},chain=Promise.resolve(),reportPath='';
+    var report={schema:'sci-bitmap-batch-report',version:1,createdAt:new Date().toISOString(),recipe:review.opts,displayRange:review.opts.displayRange||null,results:[]},chain=Promise.resolve(),reportPath='';
     try { reportPath=durableOutputPath(rows[0].source,'.batch.json');window.require('fs').writeFileSync(reportPath,JSON.stringify(report,null,2),'utf8'); }
     catch(e){batchBusy=false;setApplyRunning(false);notice(t('batchReportFail', { msg: e.message }),'error');return;}
     report.skipped=review.rows.filter(function(r){return !r.valid||!r.check.checked;}).map(function(r){return {source:r.item.sourcePath,status:r.status,checked:r.check.checked};});
@@ -4959,13 +5030,14 @@
       }).then(function(){
         if(batchStop)throw new Error(t('errCancelledReplace'));
         if(sourceStamp(row.source,true)!==row.stamp)throw new Error(t('errSourceChangedProcessing'));
-        record=recipeSidecar(row.source,output,review.opts,row.profile,row.item.objectKey);
+        record=recipeSidecar(row.source,output,review.opts,row.profile,row.item.objectKey,review.opts.displayRange||row.displayRange||null);
         return ensureHostScript().then(function(){return evalHost('replaceBatchBitmap('+quoteExtendScript(review.token)+','+row.index+','+quoteExtendScript(output)+')');});
       }).then(parseHostResult).then(function(result){
         assertAppliedLink(result, output);
         replaced=true;
         var warning=finishRgbRecord(output,record);
         try{rememberRecipe(result.info.objectKey,row.source,output,review.opts);}catch(e){warning+=' · '+e.message;}
+        try{rerootAppliedBaseline(result.info.objectKey,output);}catch(ignoreBase){}
         row.valid=false;batchText(row,t('batchDone')+warning);report.results.push({source:row.source,output:output,status:'applied',warning:warning});
       }).catch(function(e){if(replaced){record.status='applied';rememberRgbRecord(output,record);report.results.push({source:row.source,output:output,status:'applied',warning:e.message});notice(e.message,'error');return;}if(record)markRecord(output,record,'not-applied',e.message);batchText(row,batchStop?t('batchCancelledMsg',{msg:localizeMsg(e.message)}):t('batchFailed',{msg:localizeMsg(e.message)}));report.results.push({source:row.source,output:output||null,status:batchStop?'cancelled':'failed',error:e.message});});
     }).then(function(){try{writeJsonFile(reportPath,report);}catch(ignoreBatchRep){}});});
@@ -5164,7 +5236,7 @@
   }
   function previewSourceIdentity(item){
     if(!item||!item.linked||!item.sourcePath)return null;
-    try{var path=sourceFor(objectKeyFromItem(item),item.sourcePath);return {key:objectKeyFromItem(item),doc:item.docSessionId||item.docId,link:item.sourcePath,source:path,stamp:sourceStamp(path)};}catch(ignore){return null;}
+    try{var path=sourceFor(objectKeyFromItem(item),item.sourcePath);return {key:objectKeyFromItem(item),doc:item.docSessionId||item.docId,link:item.sourcePath,source:path,stamp:quickMetaStamp(path)};}catch(ignore){return null;}
   }
   function onCropEscape(event){
     if((event.key==='Escape'||event.keyCode===27)&&cropDrag){

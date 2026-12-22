@@ -17,7 +17,8 @@ const always = [
   'tests/tiff-decode.js',
   'tests/tiff-chromium-mainthread.js',
   'tests/image-ops.js',
-  'tests/audit-fixes.js'
+  'tests/audit-fixes.js',
+  'tests/audit-2.0.1.js'
 ];
 const optional = [
   ['tests/workflow.js', 'sharp'],
