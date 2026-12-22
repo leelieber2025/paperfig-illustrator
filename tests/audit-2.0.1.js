@@ -397,6 +397,54 @@ test('Scale bar survives Apply & Save As without duplicating, and Duplicate does
   res = JSON.parse(sandbox.sciBitmapScaleBar(JSON.stringify({ objectKey: currentKey }), spec));
   assert.strictEqual(res.ok, true);
   assert.strictEqual(scaleBars().length, 2, 'Updating original scale bar must not delete duplicate scale bar');
+
+  /* A figure group that also holds this image must not treat its own bar as someone else's. */
+  const figure = makeGroup(layer);
+  const other = makeItem('uuid-other', '');
+  other.parent = figure;
+  figure.pageItems.push(other);
+  const wrap = currentItem.parent;
+  wrap.parent = figure;
+  if (figure.pageItems.indexOf(wrap) < 0) figure.pageItems.push(wrap);
+  assert(wrap.pageItems.indexOf(currentItem) >= 0, 'scale wrapper should contain its image');
+  res = JSON.parse(sandbox.sciBitmapScaleBar(JSON.stringify({ objectKey: currentKey }), spec));
+  assert.strictEqual(res.ok, true, res.error);
+  assert.strictEqual(scaleBars().length, 2, 'Updating inside a figure group must replace the old bar, not add a third');
+
+  sandbox.File = function (p) { this.fsName = p; this.exists = true; };
+  sandbox.RGBColor = function () {};
+  sandbox.app.activeDocument.placedItems = {
+    add() {
+      return {
+        typename: 'PlacedItem', file: null, width: 10, height: 10, position: [0, 0],
+        boundingBox: [0, 0, 10, -10],
+        matrix: { mValueA: 1, mValueB: 0, mValueC: 0, mValueD: 1, mValueTX: 0, mValueTY: 0 },
+        geometricBounds: [0, 0, 10, -10],
+        move() {}, remove() {}, resize() {}
+      };
+    }
+  };
+  if (!currentItem.file) currentItem.file = { fsName: '/a.tif', exists: true };
+  const insetSpec = JSON.stringify({
+    file: '/inset.png', norm: { x: 0.2, y: 0.2, w: 0.4, h: 0.4 }, gap: 8, anchor: 'right',
+    frame: { weight: 1.5, color: '#ff0000', dashes: [], corner: 'miter', radius: 0 }
+  });
+  const insets = () => groups.filter((g) => g.note && g.note.indexOf('SCI_INSET_V1:') === 0);
+  res = JSON.parse(sandbox.sciBitmapInset(JSON.stringify({ objectKey: currentKey }), insetSpec));
+  assert.strictEqual(res.ok, true, res.error);
+  assert.strictEqual(insets().length, 1);
+  const copyWrap = makeGroup(layer);
+  const copyImg = makeItem('uuid-copy-inset', '');
+  copyImg.parent = copyWrap;
+  copyWrap.pageItems.push(copyImg);
+  const copyInset = makeGroup(copyWrap);
+  copyInset.note = insets()[0].note;
+  copyInset.parent = copyWrap;
+  copyWrap.pageItems.push(copyInset);
+  res = JSON.parse(sandbox.sciBitmapInset(JSON.stringify({ objectKey: currentKey }), insetSpec));
+  assert.strictEqual(res.ok, true, res.error);
+  assert.strictEqual(insets().length, 2, 'Updating the original inset must not delete the copied inset');
+  assert(insets().indexOf(copyInset) >= 0);
 });
 
 /* 8. Output location 'document' saves in <docDir>/paperfig-out */
@@ -431,10 +479,112 @@ test('install.sh excludes tests and scripts when installing from source', () => 
 /* 11. Calibration save failure throws instead of silently claiming saved */
 test('scientific-panel storeStrict surfaces localStorage quota errors and supports imageId lookup', () => {
   const sciSrc = fs.readFileSync(path.join(clientDir, 'scientific-panel.js'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(clientDir, 'bitmap-panel.js'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(root, 'jsx', 'bitmap.jsx'), 'utf8');
+  const mig = sciSrc.slice(sciSrc.indexOf('function migrateCalibration'), sciSrc.indexOf('function clearCalibrationUiFields'));
   assert(/function storeStrict/.test(sciSrc));
   assert(/storeStrict\(CAL,m\)/.test(sciSrc));
   assert(/m\['id:'\+imgId\]/.test(sciSrc));
   assert(/probeTiffPhysical/.test(sciSrc));
+  assert(!/currentImageId\(/.test(mig));
+  assert(/migrateCalibration\(row\.item\.objectKey,result\.info\.objectKey,row\.item\.imageId\)/.test(sciSrc));
+  assert(!/lastDisplayRangeByPath/.test(panelSrc));
+  assert(/imageId: sciBitmapPeekImageId\(item\)/.test(hostSrc));
+  const rasterAt = hostSrc.indexOf('RasterItem: place a linked PlacedItem');
+  const rasterEnd = hostSrc.indexOf('finalItem = replacement;', rasterAt);
+  const raster = hostSrc.slice(rasterAt, rasterEnd);
+  const transferAt = raster.indexOf('sciBitmapTransferImageId(item, replacement)');
+  assert(transferAt >= 0 && transferAt < raster.indexOf('item.remove()'));
 });
 
-console.log('\n11 audit-2.0.1 checks passed.');
+/* 12. Shared ImageJ windows stay; different windows ask */
+test('batchDisplayRangePlan keeps one shared window and asks when windows differ', () => {
+  const shared = Workflow.batchDisplayRangePlan([
+    { mode: 'imagej', min: 0, max: 4000, dataMin: 100, dataMax: 60000 },
+    { mode: 'imagej', min: 0, max: 4000, dataMin: 50, dataMax: 50000 }
+  ]);
+  assert.strictEqual(shared.action, 'shared');
+  assert.strictEqual(shared.displayRange.min, 0);
+  assert.strictEqual(shared.displayRange.max, 4000);
+  assert.strictEqual(shared.displayRange.mode, 'imagej');
+  const differ = Workflow.batchDisplayRangePlan([
+    { mode: 'imagej', min: 0, max: 4000, dataMin: 100, dataMax: 20000 },
+    { mode: 'imagej', min: 0, max: 8000, dataMin: 0, dataMax: 60000 }
+  ]);
+  assert.strictEqual(differ.action, 'choose');
+  assert.strictEqual(differ.unified.min, 0);
+  assert.strictEqual(differ.unified.max, 60000);
+  assert.strictEqual(Workflow.batchDisplayRangePlan([{ mode: 'auto', min: 0, max: 1000 }]).action, 'keep');
+});
+
+/* 13. Calibration probe reads the TIFF header, not the pixel strips */
+test('TIFF header metadata skips a large pixel region and still reads ImageJ µm/px', () => {
+  const pix = new Uint8Array(1024 * 1024);
+  const desc = 'ImageJ=1.54f\nunit=\\u00B5m\nmin=0.0\nmax=1000.0\n';
+  const body = makeClassicTiff([{ width: 1024, height: 1024, bits: 8, spp: 1, data: pix, description: desc, xRes: [4, 1], yRes: [4, 1] }]);
+  const file = Buffer.concat([body, Buffer.alloc(64 * 1024, 0xab)]);
+  const pixStart = 8;
+  const pixEnd = 8 + pix.length;
+  let readBytes = 0;
+  function read(off, len) {
+    readBytes += len;
+    if (off < pixEnd && off + len > pixStart) { throw new Error('read pixel bytes at ' + off + '+' + len); }
+    return file.subarray(off, off + len);
+  }
+  const page = TiffDec.readTiffHeaderMeta(read, file.length);
+  const ds = globalThis.PaperFigTiffMeta.inspectDataset([page]);
+  assert.strictEqual(ds.series[0].physical.x, 0.25);
+  assert(readBytes < 65536, 'header read was ' + readBytes);
+  assert(readBytes < file.length / 10);
+  const decSrc = fs.readFileSync(path.join(clientDir, 'tiff-decoder.js'), 'utf8');
+  const metaAt = decSrc.indexOf('function readMetadata(filePath)');
+  const metaFn = decSrc.slice(metaAt, decSrc.indexOf('function init', metaAt));
+  assert(!/readFileBytes/.test(metaFn));
+});
+
+/* 14. Selecting does not stamp an image id; an uncalibrated row does not inherit another id */
+test('peek does not write a note, and migrateCalibration does not copy another image id', () => {
+  const scienceSrc = fs.readFileSync(path.join(root, 'jsx', 'science.jsx'), 'utf8');
+  const sandbox = {
+    app: { activeDocument: { selection: [] } },
+    sciBitmapJSON: (v) => JSON.stringify(v),
+    sciBitmapParseJSON: JSON.parse
+  };
+  vm.runInNewContext(scienceSrc, sandbox);
+  const item = { uuid: 'u1', note: '', typename: 'PlacedItem' };
+  assert.strictEqual(sandbox.sciBitmapPeekImageId(item), '');
+  assert.strictEqual(item.note, '');
+  sandbox.sciBitmapWriteImageIdTag(item, 'img-a', 'u1');
+  assert.strictEqual(sandbox.sciBitmapPeekImageId(item), 'img-a');
+  const copy = { uuid: 'u2', note: item.note, typename: 'PlacedItem' };
+  assert.strictEqual(sandbox.sciBitmapPeekImageId(copy), '');
+  assert.strictEqual(copy.note, item.note);
+  const hostSrc = fs.readFileSync(path.join(root, 'jsx', 'bitmap.jsx'), 'utf8');
+  const infoFn = hostSrc.slice(hostSrc.indexOf('function sciBitmapItemInfo'), hostSrc.indexOf('function inspectSelectedBitmaps'));
+  assert(!/sciBitmapEnsureImageId\(item\)/.test(infoFn));
+  const sciSrc = fs.readFileSync(path.join(clientDir, 'scientific-panel.js'), 'utf8');
+  const migSrc = sciSrc.slice(sciSrc.indexOf('function migrateCalibration'), sciSrc.indexOf('function clearCalibrationUiFields'));
+  const mapStore = { sci_calibrations_v1: JSON.stringify({
+    'key-a': { umPerPixelX: 0.25, objectKey: 'key-a', imageId: 'img-a' },
+    'id:img-a': { umPerPixelX: 0.25, objectKey: 'key-a', imageId: 'img-a' }
+  }) };
+  function clearedMark(rec) { return !!(rec && rec.cleared === true); }
+  function map(key) { return JSON.parse(mapStore[key] || '{}'); }
+  function cloneCal(rec) { return JSON.parse(JSON.stringify(rec)); }
+  function store(key, v) { mapStore[key] = JSON.stringify(v); }
+  const migrateCalibration = new Function('clearedMark', 'map', 'cloneCal', 'store', `
+    var CAL='sci_calibrations_v1';
+    ${migSrc}
+    return migrateCalibration;
+  `)(clearedMark, map, cloneCal, store);
+  const moved = migrateCalibration('key-d', 'key-d2', '');
+  assert.strictEqual(moved, null);
+  const saved = JSON.parse(mapStore.sci_calibrations_v1);
+  assert.strictEqual(saved['id:img-a'].umPerPixelX, 0.25);
+  assert.strictEqual(saved['key-d2'], undefined);
+  const own = migrateCalibration('key-a', 'key-a2');
+  assert.strictEqual(own.umPerPixelX, 0.25);
+  assert.strictEqual(JSON.parse(mapStore.sci_calibrations_v1)['key-a2'].umPerPixelX, 0.25);
+});
+
+console.log('\n14 audit-2.0.1 checks passed.');

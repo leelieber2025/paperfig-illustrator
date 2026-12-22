@@ -135,28 +135,45 @@ function sciBitmapWriteImageIdTag(item, id, uuid) {
     }
     try { item.note = note; } catch (ignoreWrite) {}
 }
+function sciBitmapRetagOneOverlay(g, oldId, newId) {
+    var noteText, prefix, parsed;
+    try {
+        noteText = String(g && g.note || "");
+        prefix = "";
+        if (noteText.indexOf("SCI_SCALE_V1:") === 0) { prefix = "SCI_SCALE_V1:"; }
+        else if (noteText.indexOf("SCI_FIGLABEL_V1:") === 0) { prefix = "SCI_FIGLABEL_V1:"; }
+        else if (noteText.indexOf("SCI_INSET_V1:") === 0) { prefix = "SCI_INSET_V1:"; }
+        if (!prefix) { return; }
+        parsed = sciBitmapParseJSON(noteText.substr(prefix.length));
+        if (parsed && parsed.imageId === oldId) {
+            parsed.imageId = newId;
+            g.note = prefix + sciBitmapJSON(parsed);
+        }
+    } catch (ignoreSib) {}
+}
 function sciBitmapRetagSiblingOverlay(parentGroup, oldId, newId) {
-    var items, i, g, noteText, prefix, parsed;
+    var items, i;
     if (!parentGroup || parentGroup.typename !== "GroupItem") { return; }
-    try { items = parentGroup.groupItems; } catch (ignore) { return; }
-    if (!items) { return; }
-    for (i = 0; i < items.length; i += 1) {
-        g = items[i];
-        try {
-            noteText = String(g && g.note || "");
-            prefix = "";
-            if (noteText.indexOf("SCI_SCALE_V1:") === 0) { prefix = "SCI_SCALE_V1:"; }
-            else if (noteText.indexOf("SCI_FIGLABEL_V1:") === 0) { prefix = "SCI_FIGLABEL_V1:"; }
-            else if (noteText.indexOf("SCI_INSET_V1:") === 0) { prefix = "SCI_INSET_V1:"; }
-            if (prefix) {
-                parsed = sciBitmapParseJSON(noteText.substr(prefix.length));
-                if (parsed && parsed.imageId === oldId) {
-                    parsed.imageId = newId;
-                    g.note = prefix + sciBitmapJSON(parsed);
-                }
-            }
-        } catch (ignoreSib) {}
+    try { items = parentGroup.groupItems; } catch (ignore) { items = null; }
+    if (items) {
+        for (i = 0; i < items.length; i += 1) { sciBitmapRetagOneOverlay(items[i], oldId, newId); }
     }
+    try { items = parentGroup.pageItems; } catch (ignorePage) { items = null; }
+    if (items) {
+        for (i = 0; i < items.length; i += 1) {
+            if (items[i] && items[i].typename === "GroupItem") { sciBitmapRetagOneOverlay(items[i], oldId, newId); }
+        }
+    }
+}
+function sciBitmapPeekImageId(item) {
+    var curUuid = "", tag;
+    if (!item) { return ""; }
+    try { if (item.uuid != null) { curUuid = String(item.uuid); } } catch (ignore) {}
+    tag = sciBitmapReadImageIdTag(item);
+    if (!tag || !tag.id) { return ""; }
+    /* A copied note still carries the source uuid. Do not treat that id as this item's. */
+    if (curUuid && tag.uuid && tag.uuid !== curUuid) { return ""; }
+    return String(tag.id);
 }
 function sciBitmapEnsureImageId(item) {
     var curUuid = "", tag, newId;
@@ -200,16 +217,57 @@ function sciBitmapGroupContainsOtherBitmap(group, item) {
     }
     return false;
 }
-function sciBitmapOverlayBelongsToOther(group, item) {
-    var p, itemParent = null;
+function sciBitmapGroupContainsItem(group, item) {
+    var p = item, guard = 0;
     if (!group || !item) { return false; }
-    try { itemParent = item.parent; } catch (ignore) {}
+    try {
+        while (p && guard < 32) {
+            if (p === group) { return true; }
+            p = p.parent;
+            guard += 1;
+        }
+    } catch (ignore) {}
+    return false;
+}
+function sciBitmapOverlayBelongsToOther(group, item) {
+    var p, guard = 0;
+    if (!group || !item) { return false; }
     try { p = group.parent; } catch (ignore2) { return false; }
-    while (p && p.typename === "GroupItem") {
-        if (p !== itemParent && sciBitmapGroupContainsOtherBitmap(p, item)) { return true; }
+    while (p && p.typename === "GroupItem" && guard < 32) {
+        /* A figure group that also holds this image is not someone else's overlay. */
+        if (sciBitmapGroupContainsOtherBitmap(p, item) && !sciBitmapGroupContainsItem(p, item)) { return true; }
         try { p = p.parent; } catch (ignore3) { break; }
+        guard += 1;
     }
     return false;
+}
+function sciBitmapNestOverlay(item, overlay) {
+    var originalParent = null, wrapper = null, imageMoved = false;
+    if (!item || !overlay) { return { originalParent: null, wrapper: null, imageMoved: false }; }
+    try { originalParent = item.parent; } catch (ignoreP) {}
+    if (originalParent && originalParent.typename === "Layer" && item.move && overlay.move) {
+        try {
+            wrapper = app.activeDocument.groupItems.add();
+            wrapper.name = "SCI image";
+            if (wrapper.move) { wrapper.move(item, ElementPlacement.PLACEBEFORE); }
+            item.move(wrapper, ElementPlacement.PLACEATEND);
+            imageMoved = true;
+        } catch (ignoreWrap) {
+            if (wrapper) { try { wrapper.remove(); } catch (ignoreRm) {} }
+            wrapper = null;
+            imageMoved = false;
+        }
+    }
+    try { if (overlay.move) { overlay.move(item, ElementPlacement.PLACEAFTER); } } catch (ignoreMove) {}
+    try { if (overlay.zOrder) { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } } catch (ignoreZ) {}
+    return { originalParent: originalParent, wrapper: wrapper, imageMoved: imageMoved };
+}
+function sciBitmapUnnestOverlay(item, nest) {
+    if (!nest || !nest.imageMoved || !item) { return; }
+    try {
+        if (nest.wrapper && item.move) { item.move(nest.wrapper, ElementPlacement.PLACEBEFORE); }
+    } catch (ignoreMv) {}
+    if (nest.wrapper) { try { nest.wrapper.remove(); } catch (ignoreRm) {} }
 }
 function sciBitmapOverlayMatches(note, imageId, objectKey, keyField) {
     if (!note) { return false; }
@@ -441,7 +499,7 @@ function sciBitmapFigureStains(group, s, bounds) {
     return active.length;
 }
 function sciBitmapFigureLabel(lockJson, specJson) {
-    var group = null;
+    var group = null, nest = null, committed = false;
     try {
         var info = sciBitmapAssertLock(lockJson), entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
         var item = entry && entry.item, s = sciBitmapParseJSON(specJson), text = String(s.text || '').replace(/^\s+|\s+$/g, '');
@@ -473,6 +531,7 @@ function sciBitmapFigureLabel(lockJson, specJson) {
         stainCount = sciBitmapFigureStains(group, s, bounds);
         var labelImageId = sciBitmapEnsureImageId(item);
         group.note = 'SCI_FIGLABEL_V1:' + sciBitmapJSON({ imageId: labelImageId, objectKey: info.objectKey, sourcePath: info.sourcePath, text: text, font: s.font || '', style: s.style || 'regular', size: size, margin: margin, verticalOffset: verticalOffset, position: s.position, color: s.color, stains: s.stains || [], stainFont: s.stainFont || '', stainStyle: s.stainStyle || 'regular', stainSize: s.stainSize == null ? size : s.stainSize, stainPosition: s.stainPosition || 'top-left', stainMargin: s.stainMargin == null ? 8 : s.stainMargin, stainVerticalOffset: s.stainVerticalOffset == null ? 0 : s.stainVerticalOffset });
+        nest = sciBitmapNestOverlay(item, group);
         for (i = 0; i < app.activeDocument.groupItems.length; i++) {
             g = app.activeDocument.groupItems[i];
             if (g === group) { continue; }
@@ -485,9 +544,16 @@ function sciBitmapFigureLabel(lockJson, specJson) {
             } catch (ignore) {}
         }
         for (i = 0; i < old.length; i++) { try { old[i].remove(); } catch (ignoreOldLabel) {} }
+        committed = true;
         try { app.redraw(); } catch (ignoreRedrawLabel) {}
         return sciBitmapResult({ ok: true, text: text, position: s.position, stainCount: stainCount });
-    } catch (e) { if (group) { try { group.remove(); } catch (ignoreRemove) {} } return sciBitmapFailure(e); }
+    } catch (e) {
+        if (!committed) {
+            try { sciBitmapUnnestOverlay(item, nest); } catch (ignoreUnnest) {}
+            if (group) { try { group.remove(); } catch (ignoreRemove) {} }
+        }
+        return sciBitmapFailure(e);
+    }
 }
 /*
  * Inset. Crops are already written in source-file pixels.
@@ -683,7 +749,7 @@ function sciBitmapApplyPlacedSize(placed, sizeW, sizeH) {
     } catch (ignoreWH) {}
 }
 function sciBitmapInset(lockJson, specJson) {
-    var group = null, placed = null;
+    var group = null, placed = null, nest = null, committed = false;
     try {
         var info = sciBitmapAssertLock(lockJson);
         var entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
@@ -800,6 +866,7 @@ function sciBitmapInset(lockJson, specJson) {
             anchor: anchor,
             createdAt: (new Date()).toUTCString()
         });
+        nest = sciBitmapNestOverlay(item, group);
         old = sciBitmapInsetNoteList();
         oldPaths = [];
         for (i = 0; i < old.length; i++) {
@@ -827,10 +894,14 @@ function sciBitmapInset(lockJson, specJson) {
         }
         try { app.activeDocument.selection = [item]; } catch (ignoreSel) {}
         try { app.redraw(); } catch (ignoreRedraw) {}
+        committed = true;
         return sciBitmapResult({ ok: true, effectiveMagnification: effectiveMag, anchor: anchor, placedPath: file.fsName, scaleBar: s.scaleBar && !scaleSkipped, scaleSkipped: scaleSkipped, widthPt: sizeW, heightPt: sizeH });
     } catch (e) {
-        if (placed) { try { placed.remove(); } catch (ignoreP2) {} }
-        if (group) { try { group.remove(); } catch (ignoreG) {} }
+        if (!committed) {
+            try { sciBitmapUnnestOverlay(item, nest); } catch (ignoreUnnest) {}
+            if (placed) { try { placed.remove(); } catch (ignoreP2) {} }
+            if (group) { try { group.remove(); } catch (ignoreG) {} }
+        }
         return sciBitmapFailure(e);
     }
 }

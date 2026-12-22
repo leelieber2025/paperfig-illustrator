@@ -138,6 +138,7 @@
   /* Canvas live preview (no Fiji): cached downscaled RGBA + rAF render */
   var previewBase = null; /* { width, height, data: Uint8ClampedArray } — settle res */
   var previewBaseDrag = null; /* optional lower-res while dragging */
+  var previewDisplayRange = null;
   var previewRaf = null;
   var previewLoadToken = 0;
   var cropDrag = null; /* draw / move / resize interaction */
@@ -1582,6 +1583,7 @@
     var stage = byId('previewStage');
     var xf = byId('previewTransform');
     previewBase = null;
+    previewDisplayRange = null;
     previewBaseDrag = null;
     previewImageData=null; blurScratch={};
     if (canvas) {
@@ -2687,7 +2689,7 @@
       imgData = ctx.getImageData(0, 0, outW, outH);
       applyPixelOpsToImageData(imgData, opts);
       ctx.putImageData(imgData, 0, 0);
-      return { width: outW, height: outH, canvas: canvas, imageData: imgData, method: 'canvas' };
+      return { width: outW, height: outH, canvas: canvas, imageData: imgData, method: 'canvas', displayRange: (img && img._paperfigDisplayRange) || null };
     });
   }
 
@@ -2729,7 +2731,7 @@
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.globalCompositeOperation = 'source-over';
     }
-    return { width: canvas.width, height: canvas.height, canvas: canvas, imageData: imgData, method: 'preview-reuse' };
+    return { width: canvas.width, height: canvas.height, canvas: canvas, imageData: imgData, method: 'preview-reuse', displayRange: previewDisplayRange || null };
   }
 
   function storeApplyReady(source, stamp, opts, raster) {
@@ -2742,7 +2744,8 @@
       imageData: raster.imageData,
       width: raster.width,
       height: raster.height,
-      method: raster.method || 'canvas'
+      method: raster.method || 'canvas',
+      displayRange: raster.displayRange || null
     };
   }
 
@@ -2771,7 +2774,8 @@
         height: raster.height,
         method: raster.method || 'canvas',
         canvas: canvas,
-        imageData: raster.imageData
+        imageData: raster.imageData,
+        displayRange: raster.displayRange || null
       };
     });
   }
@@ -2927,6 +2931,7 @@
       }
       buildPreviewBaseFromImage(img);
       var dr = img && img._paperfigDisplayRange ? img._paperfigDisplayRange : null;
+      previewDisplayRange = dr;
       var drSuffix = '';
       if (dr) {
         var modeLbl = dr.mode === 'imagej' ? t('displayRangeModeImageJ') : (dr.mode === 'fixed' ? t('displayRangeModeFixed') : t('displayRangeModeAuto'));
@@ -3722,7 +3727,7 @@
     if (oldKey && newKey && oldKey !== newKey) {
       try {
         if (science && science.migrateCalibration) {
-          science.migrateCalibration(oldKey, newKey);
+          science.migrateCalibration(oldKey, newKey, replaced.info.imageId);
         } else {
           var calMap = loadObjectMap('sci_calibrations_v1');
           if (calMap[oldKey] && !calMap[newKey]) {
@@ -4529,7 +4534,7 @@
   var W=window.SciBitmapWorkflow;
   var RECIPE_MAP_KEY='sci_bitmap_recipes_v1', PRESETS_KEY='sci_bitmap_presets_v1';
   var draftKey='', draftPath='', drafts={}, batchReview=null, batchStop=false, batchBusy=false;
-  var decodedFiles={}, decodedOrder=[], lastDisplayRangeByPath={};
+  var decodedFiles={}, decodedOrder=[];
   function syncChannelColorPresetPressed(wrap, hex) {
     if (!wrap) return;
     var h = String(hex || '').toLowerCase();
@@ -4762,10 +4767,7 @@
           var cv=document.createElement('canvas');cv.width=im.width;cv.height=im.height;
           var ctx2=cv.getContext('2d'),id2=ctx2.createImageData(im.width,im.height);
           id2.data.set(im.data);ctx2.putImageData(id2,0,0);
-          if(im.displayRange){
-            cv._paperfigDisplayRange=im.displayRange;
-            lastDisplayRangeByPath[path]=im.displayRange;
-          }
+          cv._paperfigDisplayRange=im.displayRange||null;
           decodedFiles[key]=cv;
           var existingIdx=decodedOrder.indexOf(key);
           if(existingIdx>=0)decodedOrder.splice(existingIdx,1);
@@ -4778,7 +4780,7 @@
   }
   function recipeSidecar(source,output,opts,profile,key,displayRange) {
     var fs=window.require('fs');
-    var dr=displayRange||(opts&&opts.displayRange)||lastDisplayRangeByPath[source]||null;
+    var dr=displayRange!=null?displayRange:((opts&&opts.displayRange)||null);
     var record={schema:'sci-bitmap-processing-record',version:1,software:'PaperFig for Illustrator '+PANEL_VERSION,role:'display-derivative',createdAt:new Date().toISOString(),objectKey:key,source:source,sourceStamp:sourceStamp(source),output:output,image:profile,recipe:W.recipe(opts),crop:{left:opts.cropLeft||0,top:opts.cropTop||0,width:opts.cropWidth||0,height:opts.cropHeight||0},export:{format:opts.format,dpi:opts.format==='TIFF'?opts.dpi:null},pipeline:'per-channel levels → RGB additive mapping → color gains → gray → tone → invert → blur → sharpen → lut',status:'prepared'};
     if(dr){record.displayRange=dr;}
     /* Lineage: when the input is itself a PaperFig output, link to its record. */
@@ -4868,7 +4870,7 @@
       processed=result;
       if(sourceStamp(source,true)!==stamp)throw new Error(t('errSourceChangedProcessing'));
       timings.encode=timings.encode||(Date.now()-tMark);tMark=Date.now();
-      if(!preview)record=recipeSidecar(source,out,opts,profile,key);
+      if(!preview)record=recipeSidecar(source,out,opts,profile,key,processed&&processed.displayRange);
       return applyStage(preview?'替换预览':'写回画板', preview?'Relink preview':'Relink artboard', 90, timings).then(function(){
         /* Upright crop geometry only on Apply — preview keeps old frame so Cancel can restore. */
         return lockedReplace(out,opts.rotate||0,false,false, preview ? null : geomOptsForCropReplace(opts,processed));
@@ -4968,32 +4970,35 @@
         });
       });return chain;
     }).then(function(){
-      /* Compute a uniform 16->8 display range across all 16-bit TIFFs in the batch
-       * so inter-image intensity differences are preserved instead of per-image auto-stretch. */
+      /* Same ImageJ window on every 16-bit row stays that window. Different windows ask. */
       var rows16=batchReview.rows.filter(function(rw){return rw.valid&&rw.displayRange;});
+      var plan=W.batchDisplayRangePlan(rows16.map(function(rw){return rw.displayRange;}));
+      var chosen=plan;
       var thumbChain=Promise.resolve();
-      if(rows16.length>=2){
-        var gMin=Infinity, gMax=-Infinity;
-        rows16.forEach(function(rw){
-          var dMin=rw.displayRange.dataMin!=null?rw.displayRange.dataMin:rw.displayRange.min;
-          var dMax=rw.displayRange.dataMax!=null?rw.displayRange.dataMax:rw.displayRange.max;
-          if(dMin<gMin)gMin=dMin;
-          if(dMax>gMax)gMax=dMax;
-        });
-        if(isFinite(gMin)&&isFinite(gMax)&&gMax>=gMin){
-          batchReview.opts.displayRange={mode:'fixed',min:gMin,max:gMax};
-          rows16.forEach(function(rw){
-            thumbChain=thumbChain.then(function(){
-              return loadWorkflowImage(rw.source,{displayRange:batchReview.opts.displayRange}).then(function(im){
-                rw.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:batchReview.opts.displayRange;
-                var sc=Math.min(48/im.width,42/im.height);
-                rw.thumb.width=Math.max(1,Math.round(im.width*sc));
-                rw.thumb.height=Math.max(1,Math.round(im.height*sc));
-                rw.thumb.getContext('2d').drawImage(im,0,0,rw.thumb.width,rw.thumb.height);
-              }).catch(function(){});
-            });
-          });
+      if(plan.action==='choose'){
+        var uni=plan.unified;
+        var ask=typeof window.confirm==='function'?window.confirm:null;
+        if(ask&&!ask(t('batchRangeChoose',{min:Math.round(uni.min),max:Math.round(uni.max)}))){
+          chosen={action:'unified',displayRange:uni};
+        }else{
+          chosen={action:'own'};
         }
+      }
+      if(chosen.action==='shared'&&chosen.displayRange){
+        batchReview.opts.displayRange=chosen.displayRange;
+      }else if(chosen.action==='unified'&&chosen.displayRange){
+        batchReview.opts.displayRange=chosen.displayRange;
+        rows16.forEach(function(rw){
+          thumbChain=thumbChain.then(function(){
+            return loadWorkflowImage(rw.source,{displayRange:batchReview.opts.displayRange}).then(function(im){
+              rw.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:batchReview.opts.displayRange;
+              var sc=Math.min(48/im.width,42/im.height);
+              rw.thumb.width=Math.max(1,Math.round(im.width*sc));
+              rw.thumb.height=Math.max(1,Math.round(im.height*sc));
+              rw.thumb.getContext('2d').drawImage(im,0,0,rw.thumb.width,rw.thumb.height);
+            }).catch(function(){});
+          });
+        });
       }
       return thumbChain;
     }).then(function(){

@@ -126,6 +126,20 @@ assert.deepEqual(stainGroup.textFrames.items.slice(1).map(f => [...f.position]),
 assert.equal(groups.filter(g => g.note.indexOf('SCI_FIGLABEL_V1:') === 0).length, 1);
 const bad = JSON.parse(ctx.sciBitmapFigureLabel('{}', JSON.stringify({ text: 'A', size: 14, margin: 201, verticalOffset: 0, position: 'outside-top-left', color: '#000000' })));
 assert.equal(bad.ok, false);
+const ownLabel = groups.filter(g => g.note.indexOf('SCI_FIGLABEL_V1:') === 0)[0];
+const copyParent = groups.add();
+copyParent.pageItems = [];
+const copyImage = { typename: 'PlacedItem', parent: copyParent, geometricBounds: [0, 100, 100, 0], uuid: 'copy-uuid', note: image.note || '' };
+copyParent.pageItems.push(copyImage);
+const copyLabel = groups.add();
+copyLabel.note = ownLabel.note;
+copyLabel.parent = copyParent;
+copyParent.pageItems.push(copyLabel);
+const kept = JSON.parse(ctx.sciBitmapFigureLabel('{}', JSON.stringify({ text: 'A', font: '', style: 'regular', size: 14, margin: 8, verticalOffset: 0, position: 'outside-top-left', color: '#000000' })));
+assert(kept.ok, kept.error);
+const labelsLeft = groups.filter(g => g.note && g.note.indexOf('SCI_FIGLABEL_V1:') === 0);
+assert.equal(labelsLeft.length, 2);
+assert(labelsLeft.indexOf(copyLabel) >= 0);
 
 const scale = { fraction: 0.2, lineWidth: 1, fontSize: 9, margin: 5, position: 'bottom-left', color: '#000000', label: '20 µm', includeText: true };
 let result = JSON.parse(ctx.sciBitmapScaleBar('{}', JSON.stringify(scale)));

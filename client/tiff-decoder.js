@@ -308,9 +308,210 @@
     });
   }
 
+  var TIFF_TYPE_SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8 };
+  /* Strip, tile, and thumbnail payloads. Header calibration never needs pixel bytes. */
+  var TIFF_SKIP_VALUE = { 273: 1, 279: 1, 288: 1, 289: 1, 324: 1, 325: 1, 330: 1, 513: 1, 514: 1, 519: 1, 520: 1, 521: 1 };
+  var TIFF_DESC_CAP = 2 * 1024 * 1024;
+  var TIFF_VALUE_CAP = 64 * 1024;
+
+  function tiffU16(buf, off, le) {
+    return le ? (buf[off] + buf[off + 1] * 256) : (buf[off] * 256 + buf[off + 1]);
+  }
+  function tiffU32(buf, off, le) {
+    return le
+      ? (buf[off] + buf[off + 1] * 256 + buf[off + 2] * 65536 + buf[off + 3] * 16777216)
+      : (buf[off] * 16777216 + buf[off + 1] * 65536 + buf[off + 2] * 256 + buf[off + 3]);
+  }
+  function tiffAscii(raw) {
+    var end = raw.length;
+    var i;
+    var s = '';
+    while (end > 0 && raw[end - 1] === 0) { end -= 1; }
+    for (i = 0; i < end; i += 1) { s += String.fromCharCode(raw[i]); }
+    return s;
+  }
+  function tiffDecodeValue(type, count, raw, le) {
+    var i;
+    var vals;
+    if (type === 2) { return tiffAscii(raw); }
+    if (type === 3) {
+      vals = [];
+      for (i = 0; i < count; i += 1) { vals.push(tiffU16(raw, i * 2, le)); }
+      return count === 1 ? vals[0] : vals;
+    }
+    if (type === 4) {
+      vals = [];
+      for (i = 0; i < count; i += 1) { vals.push(tiffU32(raw, i * 4, le)); }
+      return count === 1 ? vals[0] : vals;
+    }
+    if (type === 5) {
+      vals = [];
+      for (i = 0; i < count; i += 1) {
+        var den = tiffU32(raw, i * 8 + 4, le);
+        vals.push(den ? tiffU32(raw, i * 8, le) / den : 0);
+      }
+      return count === 1 ? vals[0] : vals;
+    }
+    return null;
+  }
+
+  /* Read byte order, the first IFD, and small metadata values. Does not read strips or tiles. */
+  function readTiffHeaderMeta(read, size) {
+    function slice(off, len) {
+      var buf;
+      if (off < 0 || len < 0 || off + len > size) { throw new Error('Truncated TIFF header'); }
+      buf = read(off, len);
+      if (!buf || buf.length < len) { throw new Error('Truncated TIFF header'); }
+      return buf;
+    }
+    var hdr = slice(0, 8);
+    var le = hdr[0] === 73 && hdr[1] === 73;
+    var be = hdr[0] === 77 && hdr[1] === 77;
+    var magic;
+    var big;
+    var ifdOff;
+    var count;
+    var entrySize;
+    var inlineN;
+    var base;
+    var dir;
+    var i;
+    var fields;
+    var width;
+    var height;
+    var bits;
+    var spp;
+    var xRes;
+    var yRes;
+    var resUnit;
+    if (!le && !be) { throw new Error('Not a TIFF'); }
+    magic = tiffU16(hdr, 2, le);
+    if (magic === 42) {
+      big = false;
+      ifdOff = tiffU32(hdr, 4, le);
+    } else if (magic === 43) {
+      hdr = slice(0, 16);
+      if (tiffU16(hdr, 4, le) !== 8 || tiffU16(hdr, 6, le) !== 0) { throw new Error('Not a TIFF'); }
+      big = true;
+      ifdOff = tiffU32(hdr, 8, le) + tiffU32(hdr, 12, le) * 4294967296;
+    } else {
+      throw new Error('Not a TIFF');
+    }
+    if (big) {
+      var countBuf = slice(ifdOff, 8);
+      if (tiffU32(countBuf, 4, le) !== 0) { throw new Error('TIFF directory too large'); }
+      count = tiffU32(countBuf, 0, le);
+      entrySize = 20;
+      inlineN = 8;
+      base = 8;
+    } else {
+      count = tiffU16(slice(ifdOff, 2), 0, le);
+      entrySize = 12;
+      inlineN = 4;
+      base = 2;
+    }
+    if (!(count >= 0) || count > 4096) { throw new Error('TIFF directory too large'); }
+    dir = slice(ifdOff, base + count * entrySize);
+    fields = {};
+    for (i = 0; i < count; i += 1) {
+      var e = base + i * entrySize;
+      var tag = tiffU16(dir, e, le);
+      var type = tiffU16(dir, e + 2, le);
+      var cnt;
+      var inlineBuf;
+      var typeSize;
+      var valueBytes;
+      var cap;
+      var raw;
+      var valOff;
+      if (TIFF_SKIP_VALUE[tag]) { continue; }
+      if (big) {
+        if (tiffU32(dir, e + 8, le) !== 0) { continue; }
+        cnt = tiffU32(dir, e + 4, le);
+        inlineBuf = dir.subarray ? dir.subarray(e + 12, e + 20) : dir.slice(e + 12, e + 20);
+      } else {
+        cnt = tiffU32(dir, e + 4, le);
+        inlineBuf = dir.subarray ? dir.subarray(e + 8, e + 12) : dir.slice(e + 8, e + 12);
+      }
+      typeSize = TIFF_TYPE_SIZE[type] || 0;
+      if (!typeSize || !(cnt >= 0) || cnt > 10000000) { continue; }
+      valueBytes = cnt * typeSize;
+      cap = tag === 270 ? TIFF_DESC_CAP : TIFF_VALUE_CAP;
+      if (valueBytes > cap) { continue; }
+      if (valueBytes <= inlineN) {
+        raw = inlineBuf.subarray ? inlineBuf.subarray(0, valueBytes) : inlineBuf.slice(0, valueBytes);
+      } else {
+        valOff = big
+          ? (tiffU32(inlineBuf, 0, le) + tiffU32(inlineBuf, 4, le) * 4294967296)
+          : tiffU32(inlineBuf, 0, le);
+        raw = slice(valOff, valueBytes);
+      }
+      fields[tag] = tiffDecodeValue(type, cnt, raw, le);
+    }
+    width = Number(fields[256]) || 0;
+    height = Number(fields[257]) || 0;
+    if (!(width > 0) || !(height > 0)) { throw new Error('Not a TIFF'); }
+    bits = fields[258];
+    if (Array.isArray(bits)) { bits = bits[0]; }
+    spp = Number(fields[277]) || 1;
+    xRes = fields[282];
+    yRes = fields[283];
+    resUnit = fields[296];
+    return {
+      width: width,
+      height: height,
+      bitsPerSample: Number(bits) || 0,
+      samplesPerPixel: spp,
+      description: fields[270] ? String(fields[270]) : '',
+      xResolution: typeof xRes === 'number' ? xRes : null,
+      yResolution: typeof yRes === 'number' ? yRes : null,
+      resolutionUnit: resUnit == null ? null : resUnit,
+      resolution: {
+        x: typeof xRes === 'number' ? xRes : null,
+        y: typeof yRes === 'number' ? yRes : null,
+        unit: resUnit == null ? null : resUnit
+      },
+      photometric: fields[262] == null ? null : Number(fields[262]),
+      sampleFormat: 'uint'
+    };
+  }
+
+  function readTiffFileHeaderMeta(filePath) {
+    if (!fs) { throw new Error('Node.js fs unavailable'); }
+    var fd = fs.openSync(filePath, 'r');
+    try {
+      var st = fs.fstatSync(fd);
+      if (st.size > MAX_FILE_BYTES) {
+        throw new Error('Image exceeds the size limit (64M pixels per plane, 8 channels).');
+      }
+      function readAt(off, len) {
+        var buf = Buffer.alloc(len);
+        var n = fs.readSync(fd, buf, 0, len, off);
+        if (n < len) { throw new Error('Truncated TIFF header'); }
+        return buf;
+      }
+      var page = readTiffHeaderMeta(readAt, st.size);
+      var Meta = root && root.PaperFigTiffMeta;
+      var ds;
+      var ser;
+      if (!Meta || typeof Meta.inspectDataset !== 'function') { throw new Error('TIFF metadata parser unavailable'); }
+      ds = Meta.inspectDataset([page]);
+      ser = ds.series && ds.series[0];
+      return {
+        kind: ds.kind,
+        reader: ds.reader,
+        width: ser ? ser.sizeX : page.width,
+        height: ser ? ser.sizeY : page.height,
+        physical: (ser && ser.physical) || {}
+      };
+    } finally {
+      try { fs.closeSync(fd); } catch (ignoreClose) {}
+    }
+  }
+
   function readMetadata(filePath) {
-    return readFileBytes(filePath).then(function (bytes) {
-      return readMetadataBytes(bytes);
+    return Promise.resolve().then(function () {
+      return readTiffFileHeaderMeta(filePath);
     });
   }
 
@@ -331,6 +532,7 @@
     decodeDisplay: decodeDisplay,
     decodeRaw: decodeRaw,
     readMetadata: readMetadata,
+    readTiffHeaderMeta: readTiffHeaderMeta,
     decodeDisplayBytes: decodeDisplayBytes,
     decodeRawBytes: decodeRawBytes,
     readMetadataBytes: readMetadataBytes,

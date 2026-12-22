@@ -95,6 +95,29 @@ function encodeTiff(image,dpi,B){
  tags.forEach(function(t,i){var p=ifd+2+i*12;b.writeUInt16LE(t[0],p);b.writeUInt16LE(t[1],p+2);b.writeUInt32LE(t[2],p+4);if(t[1]===3&&t[2]===1)b.writeUInt16LE(t[3],p+8);else b.writeUInt32LE(t[3],p+8);});
  for(var i=0;i<4;i++)b.writeUInt16LE(8,bits+i*2);dpi=Math.round(number(dpi==null?300:dpi,36,2400,'DPI'));b.writeUInt32LE(dpi,xres);b.writeUInt32LE(1,xres+4);b.writeUInt32LE(dpi,yres);b.writeUInt32LE(1,yres+4);B.from(image.data.buffer,image.data.byteOffset,image.data.byteLength).copy(b,pixels);return b;
 }
+function batchDisplayRangePlan(ranges){
+ var list=[], i, r, min, max, mode, same, gMin, gMax, dMin, dMax;
+ ranges=ranges||[];
+ for(i=0;i<ranges.length;i++){
+  r=ranges[i];
+  if(!r||!isFinite(Number(r.min))||!isFinite(Number(r.max))||Number(r.max)<Number(r.min))continue;
+  list.push({mode:r.mode||'fixed',min:Number(r.min),max:Number(r.max),dataMin:r.dataMin!=null?Number(r.dataMin):Number(r.min),dataMax:r.dataMax!=null?Number(r.dataMax):Number(r.max)});
+ }
+ if(list.length<2)return {action:'keep'};
+ min=list[0].min;max=list[0].max;mode=list[0].mode;same=true;
+ for(i=1;i<list.length;i++){
+  if(list[i].min!==min||list[i].max!==max){same=false;break;}
+  if(list[i].mode!==mode)mode='fixed';
+ }
+ if(same)return {action:'shared',displayRange:{mode:mode,min:min,max:max}};
+ gMin=Infinity;gMax=-Infinity;
+ for(i=0;i<list.length;i++){
+  dMin=list[i].dataMin;dMax=list[i].dataMax;
+  if(dMin<gMin)gMin=dMin;
+  if(dMax>gMax)gMax=dMax;
+ }
+ return {action:'choose',unified:{mode:'fixed',min:gMin,max:gMax}};
+}
 function decodeTiff(b){
  if(b.length<8)throw new Error('Invalid TIFF');var le=b[0]===73&&b[1]===73;if(!le&&!(b[0]===77&&b[1]===77))throw new Error('Invalid TIFF');
  function u16(p){return le?b.readUInt16LE(p):b.readUInt16BE(p);}function u32(p){return le?b.readUInt32LE(p):b.readUInt32BE(p);}
@@ -108,5 +131,5 @@ function decodeTiff(b){
  for(i=0;i<offsets.length&&row<h;i++){var nr=Math.min(rows,h-row),len=nr*w*spp,start=offsets[i];if(sizes[i]<len||start+len>b.length)throw new Error('Truncated TIFF strip');for(k=0;k<nr*w;k++){var dest=(row*w+k)*4,src=start+k*spp;out[dest]=b[src];out[dest+1]=b[src+1];out[dest+2]=b[src+2];out[dest+3]=spp===4?b[src+3]:255;}row+=nr;}
  if(row!==h)throw new Error('Incomplete TIFF strips');return {width:w,height:h,data:out};
 }
-return {clone:clone,channelColorPresets:channelColorPresets,channelsDefault:channelsDefault,levelsTouched:levelsTouched,keepMask:keepMask,visibleCount:visibleCount,recipe:recipe,mapChannels:mapChannels,profile:profile,compatible:compatible,parsePresets:parsePresets,encodeTiff:encodeTiff,decodeTiff:decodeTiff};
+return {clone:clone,channelColorPresets:channelColorPresets,channelsDefault:channelsDefault,levelsTouched:levelsTouched,keepMask:keepMask,visibleCount:visibleCount,recipe:recipe,mapChannels:mapChannels,profile:profile,compatible:compatible,parsePresets:parsePresets,encodeTiff:encodeTiff,decodeTiff:decodeTiff,batchDisplayRangePlan:batchDisplayRangePlan};
 }));
