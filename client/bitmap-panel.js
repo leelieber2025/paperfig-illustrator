@@ -2319,6 +2319,7 @@
       bakedExif: !!previewBakedExif,
       orientSwap: !!previewOrientSwap,
       imageSize: lastImageSize ? { width: lastImageSize.width, height: lastImageSize.height } : null,
+      displayRange: previewDisplayRange || null,
       bytes: bytes,
       geomKey: panelGeomKey(item)
     };
@@ -2827,6 +2828,7 @@
   function restorePanelPreviewCache(cached, token) {
     if (!cached || token !== previewLoadToken) { return false; }
     if (cached.base && cached.base.data) {
+      previewDisplayRange = cached.displayRange || null;
       previewBase = cached.base;
       previewBaseDrag = cached.drag || null;
       previewIsSource = cached.sourceSpace !== false;
@@ -4938,6 +4940,47 @@
   function writePresetExport() {
     try {var path=durableOutputPath(window.require('path').join(window.require('os').homedir(),'paperfig-presets'),'.json');window.require('fs').writeFileSync(path,JSON.stringify({schema:'sci-bitmap-presets',version:1,presets:presets()},null,2),'utf8');notice(t('presetsExported', { path: path }));}catch(e){notice(e.message,'error');}
   }
+  function chooseBatchDisplayRange(uni) {
+    var min = Math.round(uni && uni.min), max = Math.round(uni && uni.max);
+    var message = t('batchRangeChoose', { min: min, max: max });
+    return new Promise(function(resolve) {
+      var body = document && document.body;
+      var backdrop, box, text, ownBtn, uniBtn, done;
+      function finish(choice) {
+        if (done) { return; }
+        done = true;
+        if (backdrop && backdrop.parentNode) {
+          try { backdrop.parentNode.removeChild(backdrop); } catch (ignore) {}
+        }
+        resolve(choice);
+      }
+      if (!body || typeof body.appendChild !== 'function' || !document.createElement) {
+        var ask = typeof window.confirm === 'function' ? window.confirm : null;
+        finish(ask && !ask(message) ? 'unified' : 'own');
+        return;
+      }
+      backdrop = document.createElement('div');
+      backdrop.className = 'pf-choice-backdrop';
+      box = document.createElement('div');
+      box.className = 'pf-choice';
+      box.setAttribute('role', 'dialog');
+      text = document.createElement('p');
+      text.textContent = message;
+      ownBtn = document.createElement('button');
+      ownBtn.type = 'button';
+      ownBtn.textContent = t('batchRangeOwn');
+      uniBtn = document.createElement('button');
+      uniBtn.type = 'button';
+      uniBtn.textContent = t('batchRangeUnified', { min: min, max: max });
+      ownBtn.addEventListener('click', function() { finish('own'); });
+      uniBtn.addEventListener('click', function() { finish('unified'); });
+      box.appendChild(text);
+      box.appendChild(ownBtn);
+      box.appendChild(uniBtn);
+      backdrop.appendChild(box);
+      body.appendChild(backdrop);
+    });
+  }
   function importPresetFile(file) {
     if(!file)return;var reader=new FileReader();
     if(file.size>1048576){notice(t('presetJsonTooBig'),'error');return;}
@@ -4970,37 +5013,36 @@
         });
       });return chain;
     }).then(function(){
-      /* Same ImageJ window on every 16-bit row stays that window. Different windows ask. */
+      /* Same window on every 16-bit row, including each channel, stays that window. Different windows ask. */
       var rows16=batchReview.rows.filter(function(rw){return rw.valid&&rw.displayRange;});
       var plan=W.batchDisplayRangePlan(rows16.map(function(rw){return rw.displayRange;}));
-      var chosen=plan;
-      var thumbChain=Promise.resolve();
-      if(plan.action==='choose'){
-        var uni=plan.unified;
-        var ask=typeof window.confirm==='function'?window.confirm:null;
-        if(ask&&!ask(t('batchRangeChoose',{min:Math.round(uni.min),max:Math.round(uni.max)}))){
-          chosen={action:'unified',displayRange:uni};
-        }else{
-          chosen={action:'own'};
-        }
-      }
-      if(chosen.action==='shared'&&chosen.displayRange){
-        batchReview.opts.displayRange=chosen.displayRange;
-      }else if(chosen.action==='unified'&&chosen.displayRange){
-        batchReview.opts.displayRange=chosen.displayRange;
-        rows16.forEach(function(rw){
-          thumbChain=thumbChain.then(function(){
-            return loadWorkflowImage(rw.source,{displayRange:batchReview.opts.displayRange}).then(function(im){
-              rw.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:batchReview.opts.displayRange;
-              var sc=Math.min(48/im.width,42/im.height);
-              rw.thumb.width=Math.max(1,Math.round(im.width*sc));
-              rw.thumb.height=Math.max(1,Math.round(im.height*sc));
-              rw.thumb.getContext('2d').drawImage(im,0,0,rw.thumb.width,rw.thumb.height);
-            }).catch(function(){});
+      function applyPlan(chosen){
+        var thumbChain=Promise.resolve();
+        if(chosen.action==='shared'&&chosen.displayRange){
+          batchReview.opts.displayRange=chosen.displayRange;
+        }else if(chosen.action==='unified'&&chosen.displayRange){
+          batchReview.opts.displayRange=chosen.displayRange;
+          rows16.forEach(function(rw){
+            thumbChain=thumbChain.then(function(){
+              return loadWorkflowImage(rw.source,{displayRange:batchReview.opts.displayRange}).then(function(im){
+                rw.displayRange=im&&im._paperfigDisplayRange?im._paperfigDisplayRange:batchReview.opts.displayRange;
+                var sc=Math.min(48/im.width,42/im.height);
+                rw.thumb.width=Math.max(1,Math.round(im.width*sc));
+                rw.thumb.height=Math.max(1,Math.round(im.height*sc));
+                rw.thumb.getContext('2d').drawImage(im,0,0,rw.thumb.width,rw.thumb.height);
+              }).catch(function(){});
+            });
           });
+        }
+        return thumbChain;
+      }
+      if(plan.action==='choose'){
+        return chooseBatchDisplayRange(plan.unified).then(function(choice){
+          if(choice==='unified')return applyPlan({action:'unified',displayRange:plan.unified});
+          return applyPlan({action:'own'});
         });
       }
-      return thumbChain;
+      return applyPlan(plan);
     }).then(function(){
       var r=batchReview.opts;
       var rangeSuffix=r.displayRange?t('batchUnified16Bit',{min:Math.round(r.displayRange.min),max:Math.round(r.displayRange.max)}):'';

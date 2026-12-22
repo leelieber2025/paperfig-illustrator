@@ -2,7 +2,7 @@
 
 ## 2.0.1
 
-- 16-bit TIFF display range transparency and batch consistency: single-page 16-bit TIFFs now display their 16→8 mapping range in the preview status, warn when auto-stretching without ImageJ `min`/`max`, and record `displayRange` in `.json` processing records. RGB batch processing automatically applies a single unified `[min, max]` range across all 16-bit TIFFs in the batch to preserve inter-image intensity differences.
+- 16-bit TIFF display range transparency and batch consistency: single-page 16-bit TIFFs now display their 16→8 mapping range in the preview status, warn when auto-stretching without ImageJ `min`/`max`, and record `displayRange` in `.json` processing records. When every 16-bit image in a batch uses the same display window, including each channel, that window is kept. When the windows differ, the batch asks whether to keep each image's own range or use one shared data range.
 - Fixed Inset after Batch Apply using the unadjusted original image by resetting the applied baseline (`rerootAppliedBaseline`) after batch replacement.
 - Fixed scale bars, figure labels, and insets duplicating after Apply or Save As, and prevented updating an image's scale bar from deleting a duplicated image's scale bar; per-image calibration now persists across Save As via stable `SCI_IMG_ID` tracking.
 - Fixed ImageJ RGB stacks in the Raw tab dropping green and blue channels (now unpacked into `R`, `G`, `B`, and unexpected multi-sample layouts fail with a clear error).
@@ -11,7 +11,7 @@
 - Fixed GIF, BMP, and indexed/low-bit PNG opening in the RGB workflow without misleading TIFF errors.
 - Added calibration save failure error reporting when `localStorage` is full, lightweight stat-based selection checks (`quickMetaStamp`) to avoid UI lag on large files, a **Next to document (`paperfig-out`)** output location option, and direct TIFF calibration probing in the Scale tab even when the Raw tab is hidden.
 - Excluded `tests` and `scripts` from macOS source installs (`install.sh`), documented tested Illustrator/CSXS versions in `INSTALL.md`, expanded CI to Linux/Windows/macOS, updated devDependencies (`npm audit` clean), and added regression tests in `tests/audit-2.0.1.js`.
-- 16 位 TIFF 显示范围透明化与批量一致性：预览状态栏显示 16→8 映射范围，无 ImageJ `min`/`max` 走自动拉伸时给出提示，`.json` 记录保存 `displayRange`；RGB 批量处理多张 16 位 TIFF 时自动采用整批统一的 `[min, max]` 范围，保留图间强度差异。
+- 16 位 TIFF 显示范围透明化与批量一致性：预览状态栏显示 16→8 映射范围，无 ImageJ `min`/`max` 走自动拉伸时给出提示，`.json` 记录保存 `displayRange`。一批 16 位图的显示窗口（含各通道）相同时沿用该窗口；不一致时询问是各用各的范围，还是改用统一数据范围。
 - 修复批量应用后再做放大插图仍读取未调整原图的问题（批量替换后同步重设基线 `rerootAppliedBaseline`）。
 - 修复标尺、标签与插图在再次应用或另存为后重复，以及更新原图标尺时误删副本标尺的问题；另存为后按图保存的标定也能通过持久化 `SCI_IMG_ID` 保持对应。
 - 修复 ImageJ RGB 堆栈在「原始」页丢失绿、蓝通道的问题（完整解出 `R`、`G`、`B`，异常多样本布局明确报错）。

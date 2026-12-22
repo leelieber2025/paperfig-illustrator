@@ -61,7 +61,8 @@
   /**
    * Decode single-page TIFF for RGB workflow display as RGBA8.
    * Supports 8-bit & 16-bit gray/RGB/RGBA, compressed/tiled/planar/BigTIFF.
-   * options.displayRange: optional { min, max } (or { mins: [...], maxs: [...] }) to fix 16->8 mapping.
+   * options.displayRange: optional { min, max }, { mins, maxs }, or { perChannel }.
+   * Per-channel windows win over a single min/max so an overall union does not crush RGB.
    */
   function decodeDisplayBytes(bytes, options) {
     options = options || {};
@@ -133,14 +134,20 @@
           dataMins[c] = dLo;
           dataMaxs[c] = dHi;
           var lo, hi;
-          if (fixedRange && isFinite(Number(fixedRange.min)) && isFinite(Number(fixedRange.max)) && Number(fixedRange.max) >= Number(fixedRange.min)) {
+          var chSpec = fixedRange && Array.isArray(fixedRange.perChannel) ? fixedRange.perChannel[c] : null;
+          var passedMode = fixedRange && fixedRange.mode === 'imagej' ? 'imagej' : 'fixed';
+          if (chSpec && isFinite(Number(chSpec.min)) && isFinite(Number(chSpec.max)) && Number(chSpec.max) >= Number(chSpec.min)) {
+            mode = passedMode;
+            lo = Number(chSpec.min);
+            hi = Number(chSpec.max);
+          } else if (fixedRange && Array.isArray(fixedRange.mins) && Array.isArray(fixedRange.maxs) && isFinite(Number(fixedRange.mins[c])) && isFinite(Number(fixedRange.maxs[c])) && Number(fixedRange.maxs[c]) >= Number(fixedRange.mins[c])) {
+            mode = passedMode;
+            lo = Number(fixedRange.mins[c]);
+            hi = Number(fixedRange.maxs[c]);
+          } else if (fixedRange && isFinite(Number(fixedRange.min)) && isFinite(Number(fixedRange.max)) && Number(fixedRange.max) >= Number(fixedRange.min)) {
             mode = 'fixed';
             lo = Number(fixedRange.min);
             hi = Number(fixedRange.max);
-          } else if (fixedRange && Array.isArray(fixedRange.mins) && Array.isArray(fixedRange.maxs) && isFinite(Number(fixedRange.mins[c])) && isFinite(Number(fixedRange.maxs[c])) && Number(fixedRange.maxs[c]) >= Number(fixedRange.mins[c])) {
-            mode = 'fixed';
-            lo = Number(fixedRange.mins[c]);
-            hi = Number(fixedRange.maxs[c]);
           } else if (ijRange) {
             mode = 'imagej';
             lo = ijRange.min;

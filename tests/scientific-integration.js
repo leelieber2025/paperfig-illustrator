@@ -118,6 +118,7 @@ await test('Per-image calibration persists, restores UI on re-select, and does n
  assert.equal(reused.umPerPixelX,0.2);
  assert.equal(reused.originSourcePixels&&reused.originSourcePixels.width,4);
  assert.equal(reused.sourcePixels.width,1600);
+ await sleep(0); await sleep(0);
 });
 await test('Crop change keeps per-image calibration (full-source umPerPixel)',async()=>{
  doc.selection=[a];await api.inspectSelection({quiet:true});
@@ -165,6 +166,7 @@ await test('Named scale file preset saves calibration+style and applies to anoth
  assert.equal(element('scaleLoadedPreset').hidden,true);
  api.science().deleteNamedScalePreset('MicroscopeX-40x');
  assert(!require('fs').existsSync(presetPath));
+ await sleep(0); await sleep(0);
 });
 await test('Raw batch record failure after relink remains applied and is recoverable',async()=>{
  const target=placed('RAW-RECORD-FAIL',rawPath);doc.selection=[target];await api.inspectSelection({quiet:true});

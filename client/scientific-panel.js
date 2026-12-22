@@ -248,9 +248,19 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   if(active())return {width:dataset.width,height:dataset.height};
   return a.sourceSize();
  }
+ function stampCalibrationId(objectKey,rec){
+  if(!objectKey||!rec||!a.host)return;
+  a.host('sciBitmapStampImageId('+JSON.stringify(String(objectKey))+')').then(function(res){
+   var id=res&&res.imageId;
+   if(!id)return;
+   if(res.objectKey&&res.objectKey!==objectKey)return;
+   saveCalibrationRecord(rec,objectKey,id);
+   updateCalibrationStatus();
+  }).catch(function(){});
+ }
  function calibrate(){try{var size=fullSourceSize();if(!size||!(size.width>0)||!(size.height>0))throw new Error(t('errLoadSizedSource'));var method=$('scaleMethod').value,input={method:method,unit:$('scaleUnit').value,coordSpace:'full-source'},objectKey=key();if(!objectKey)throw new Error(t('errSelectBeforeCal'));if(method==='metadata'){var physObj=activePhysical();if(!physObj||!physObj.x)throw new Error(t('errNoPhysical'));input.x=physObj.x;input.y=physObj.y;}else{if(!points||points.length!==2)throw new Error(t('errPickTwoEnds'));/* points from pointerToImagePx are full-source file px */input.points=points;input.length=$('scaleReference').value;}
    var rec=S.calibration(input);rec.source=active()?source:a.sourcePath();rec.sourceStamp=fileStamp(rec.source);rec.sourcePixels={width:size.width,height:size.height};rec.coordSpace='full-source';saveCalibrationRecord(rec,objectKey);calUiKey=objectKey;updateCalibrationStatus();a.notice(t('calSaved'));
-   if(a.host){a.host('sciBitmapStampImageId()').then(function(res){var id=res&&res.imageId;if(id){saveCalibrationRecord(rec,objectKey,id);updateCalibrationStatus();}}).catch(function(){});}
+   stampCalibrationId(objectKey,rec);
   }catch(e){error(e);}}
  function pick(event){if(!picking)return false;if(a.busy())return true;var p=a.pointer(event.clientX,event.clientY),st=$('previewStage');if(!p){$('scaleStatus').textContent=t('clickInsidePreview');return true;}event.preventDefault();points.push({x:p.x,y:p.y});$('scaleStatus').textContent=t('refPointStatus',{n:points.length,x:p.x.toFixed(2),y:p.y.toFixed(2)});if(points.length===2){picking=false;pickKey='';syncPickCursor(false);$('scaleStatus').textContent+=t('refPointDone');}return true;}
  function readDisplayRecord(p){try{if(!p||!fs.existsSync(p+'.json'))return null;var rec=JSON.parse(fs.readFileSync(p+'.json','utf8'));if(rec&&rec.output===p)return rec;}catch(ignore){}return null;}
@@ -382,7 +392,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
  }
  function confirmCalReuse(msg){var fn=typeof root.confirm==='function'?root.confirm:(typeof confirm==='function'?confirm:null);if(typeof fn!=='function')return false;return !!fn(msg);}
  function adoptCalibration(cal,objectKey){var size=fullSourceSize(),origin=cal&&cal.sourcePixels,ow,oh,cw,ch;cal=cloneCal(cal);if(size&&origin&&Number(origin.width)>0&&Number(origin.height)>0&&(Number(origin.width)!==Number(size.width)||Number(origin.height)!==Number(size.height))){ow=Number(origin.width);oh=Number(origin.height);cw=Number(size.width);ch=Number(size.height);if(!confirmCalReuse(t('confirmReuseCalSize',{ow:ow,oh:oh,w:cw,h:ch}))){a.notice(t('calReuseCancelled'));return null;}cal.originSourcePixels={width:ow,height:oh};}if(size&&size.width>0&&size.height>0){if(!cal.originSourcePixels&&origin)cal.originSourcePixels={width:Number(origin.width),height:Number(origin.height)};cal.appliedPixels={width:Number(size.width),height:Number(size.height)};cal.sourcePixels={width:Number(size.width),height:Number(size.height)};}cal.source=active()?source:(a.sourcePath&&a.sourcePath())||cal.source;if(cal.source){try{cal.sourceStamp=fileStamp(cal.source);}catch(ignore){}}cal.coordSpace=cal.coordSpace||'full-source';saveCalibrationRecord(cal,objectKey);return cal;}
- function reuseLastCalibration(){try{var objectKey=key(),raw=localStorage.getItem(LAST_CAL),last,rec;if(!objectKey)throw new Error(t('errSelectImageFirst'));if(!raw)throw new Error(t('errNoPrevCal'));last=JSON.parse(raw);if(!last||!last.umPerPixelX)throw new Error(t('errPrevCalInvalid'));rec=adoptCalibration(last,objectKey);if(!rec)return;calUiKey='';restoreCalibrationUi(rec,objectKey);updateCalibrationStatus();a.notice(t('calReused'));}catch(e){error(e);}}
+ function reuseLastCalibration(){try{var objectKey=key(),raw=localStorage.getItem(LAST_CAL),last,rec;if(!objectKey)throw new Error(t('errSelectImageFirst'));if(!raw)throw new Error(t('errNoPrevCal'));last=JSON.parse(raw);if(!last||!last.umPerPixelX)throw new Error(t('errPrevCalInvalid'));rec=adoptCalibration(last,objectKey);if(!rec)return;calUiKey='';restoreCalibrationUi(rec,objectKey);updateCalibrationStatus();a.notice(t('calReused'));stampCalibrationId(objectKey,rec);}catch(e){error(e);}}
  function clearCalibration(){try{var objectKey=key(),imgId=currentImageId(),m,tomb;if(!objectKey)throw new Error(t('errSelectImageFirst'));m=map(CAL);tomb={cleared:true,objectKey:objectKey,clearedAt:new Date().toISOString()};m[objectKey]=tomb;if(imgId)m['id:'+imgId]=tomb;storeStrict(CAL,m);calUiKey='';points=[];clearCalibrationUiFields();updateCalibrationStatus();a.notice(t('calCleared'));}catch(e){error(e);}}
  function readBarStyleFromUi(){
   return {
@@ -492,6 +502,7 @@ var batchPromise=null;root.SciScientificPanel={create:function(a){
   applyBarStyleToUi(style);
   updateCalibrationStatus();
   a.notice(t(noticeKey,{name:name||rec.name||''}));
+  stampCalibrationId(objectKey,cal);
  }
  function downloadsDir(){
   var os=root.require('os'),home='';

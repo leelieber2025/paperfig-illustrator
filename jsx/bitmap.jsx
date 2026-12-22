@@ -100,6 +100,23 @@ function sciBitmapIsBitmap(item) {
     return item && (item.typename === "PlacedItem" || item.typename === "RasterItem");
 }
 
+function sciBitmapNoteText(item) {
+    try { return item && item.note ? String(item.note) : ""; } catch (ignore) { return ""; }
+}
+
+/* Magnified insets are placed images. Collecting them makes a click on the main image look like two bitmaps. */
+function sciBitmapInsideInset(item) {
+    var p = item, guard = 0;
+    try {
+        while (p && guard < 32) {
+            if (p.typename === "GroupItem" && sciBitmapNoteText(p).indexOf("SCI_INSET_V1:") === 0) { return true; }
+            p = p.parent;
+            guard += 1;
+        }
+    } catch (ignore) {}
+    return false;
+}
+
 /*
  * Recursively collect PlacedItem / RasterItem from a selection or pageItems
  * list. Nested GroupItem (including clipped groups) are walked via pageItems.
@@ -115,8 +132,11 @@ function sciBitmapCollectBitmaps(items, inGroup, out) {
         child = items[i];
         if (!child) { continue; }
         if (sciBitmapIsBitmap(child)) {
-            out.push({ item: child, inGroup: !!inGroup });
+            if (!sciBitmapInsideInset(child)) {
+                out.push({ item: child, inGroup: !!inGroup });
+            }
         } else if (child.typename === "GroupItem") {
+            if (sciBitmapNoteText(child).indexOf("SCI_INSET_V1:") === 0) { continue; }
             try {
                 nested = child.pageItems;
                 if (nested && nested.length) {
@@ -1344,14 +1364,19 @@ function releaseBitmapBatch(token) {
 }
 
 /* Write the stable image id only when the user applies, calibrates, or adds an overlay. */
-function sciBitmapStampImageId() {
-    var entry, id;
+function sciBitmapStampImageId(expectedKey) {
+    var entry, id, info, key;
     try {
         if (app.documents.length === 0) { throw new Error("Open an Illustrator document first."); }
         entry = sciBitmapFirstBitmapEntry(app.activeDocument.selection);
         if (!entry) { throw new Error("No bitmap in selection."); }
+        info = sciBitmapItemInfo(entry.item, entry.inGroup);
+        key = info && info.objectKey ? String(info.objectKey) : "";
+        if (expectedKey != null && String(expectedKey) !== "" && key !== String(expectedKey)) {
+            return sciBitmapResult({ ok: false, error: "Selection changed before the image id was written.", mismatch: true });
+        }
         id = sciBitmapEnsureImageId(entry.item);
-        return sciBitmapResult({ ok: true, imageId: id });
+        return sciBitmapResult({ ok: true, imageId: id, objectKey: key });
     } catch (error) { return sciBitmapFailure(error); }
 }
 
@@ -1598,10 +1623,28 @@ function sciBitmapOverlayBelongsToOther(group, item) {
     }
     return false;
 }
+function sciBitmapOutermostClipGroup(item) {
+    var p, guard = 0, clip = null;
+    if (!item) { return null; }
+    try { p = item.parent; } catch (ignore) { return null; }
+    while (p && p.typename === "GroupItem" && guard < 32) {
+        try { if (p.clipped) { clip = p; } } catch (ignoreC) {}
+        try { p = p.parent; } catch (ignoreP) { break; }
+        guard += 1;
+    }
+    return clip;
+}
 function sciBitmapNestOverlay(item, overlay) {
-    var originalParent = null, wrapper = null, imageMoved = false;
+    var originalParent = null, wrapper = null, imageMoved = false, clip = null;
     if (!item || !overlay) { return { originalParent: null, wrapper: null, imageMoved: false }; }
     try { originalParent = item.parent; } catch (ignoreP) {}
+    /* A clipping mask hides anything placed beside the image inside that group. */
+    clip = sciBitmapOutermostClipGroup(item);
+    if (clip && overlay.move) {
+        try { overlay.move(clip, ElementPlacement.PLACEAFTER); } catch (ignoreClip) {}
+        try { if (overlay.zOrder) { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } } catch (ignoreZ) {}
+        return { originalParent: originalParent, wrapper: null, imageMoved: false };
+    }
     if (originalParent && originalParent.typename === "Layer" && item.move && overlay.move) {
         try {
             wrapper = app.activeDocument.groupItems.add();

@@ -241,10 +241,28 @@ function sciBitmapOverlayBelongsToOther(group, item) {
     }
     return false;
 }
+function sciBitmapOutermostClipGroup(item) {
+    var p, guard = 0, clip = null;
+    if (!item) { return null; }
+    try { p = item.parent; } catch (ignore) { return null; }
+    while (p && p.typename === "GroupItem" && guard < 32) {
+        try { if (p.clipped) { clip = p; } } catch (ignoreC) {}
+        try { p = p.parent; } catch (ignoreP) { break; }
+        guard += 1;
+    }
+    return clip;
+}
 function sciBitmapNestOverlay(item, overlay) {
-    var originalParent = null, wrapper = null, imageMoved = false;
+    var originalParent = null, wrapper = null, imageMoved = false, clip = null;
     if (!item || !overlay) { return { originalParent: null, wrapper: null, imageMoved: false }; }
     try { originalParent = item.parent; } catch (ignoreP) {}
+    /* A clipping mask hides anything placed beside the image inside that group. */
+    clip = sciBitmapOutermostClipGroup(item);
+    if (clip && overlay.move) {
+        try { overlay.move(clip, ElementPlacement.PLACEAFTER); } catch (ignoreClip) {}
+        try { if (overlay.zOrder) { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } } catch (ignoreZ) {}
+        return { originalParent: originalParent, wrapper: null, imageMoved: false };
+    }
     if (originalParent && originalParent.typename === "Layer" && item.move && overlay.move) {
         try {
             wrapper = app.activeDocument.groupItems.add();

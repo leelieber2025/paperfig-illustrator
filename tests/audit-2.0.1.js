@@ -515,6 +515,30 @@ test('batchDisplayRangePlan keeps one shared window and asks when windows differ
   assert.strictEqual(differ.unified.min, 0);
   assert.strictEqual(differ.unified.max, 60000);
   assert.strictEqual(Workflow.batchDisplayRangePlan([{ mode: 'auto', min: 0, max: 1000 }]).action, 'keep');
+  const chA = [
+    { min: 0, max: 65535, dataMin: 0, dataMax: 65535 },
+    { min: 0, max: 3000, dataMin: 0, dataMax: 3000 },
+    { min: 0, max: 3000, dataMin: 0, dataMax: 3000 }
+  ];
+  const chB = [
+    { min: 0, max: 65535, dataMin: 0, dataMax: 65535 },
+    { min: 0, max: 1000, dataMin: 0, dataMax: 1000 },
+    { min: 0, max: 8000, dataMin: 0, dataMax: 8000 }
+  ];
+  const sameOverall = Workflow.batchDisplayRangePlan([
+    { mode: 'auto', min: 0, max: 65535, dataMin: 0, dataMax: 65535, perChannel: chA },
+    { mode: 'auto', min: 0, max: 65535, dataMin: 0, dataMax: 65535, perChannel: chB }
+  ]);
+  assert.strictEqual(sameOverall.action, 'choose');
+  assert.deepStrictEqual(sameOverall.unified.mins, [0, 0, 0]);
+  assert.deepStrictEqual(sameOverall.unified.maxs, [65535, 3000, 8000]);
+  const sameCh = Workflow.batchDisplayRangePlan([
+    { mode: 'auto', min: 0, max: 65535, perChannel: chA },
+    { mode: 'auto', min: 0, max: 65535, perChannel: chA }
+  ]);
+  assert.strictEqual(sameCh.action, 'shared');
+  assert.deepStrictEqual(sameCh.displayRange.maxs, [65535, 3000, 3000]);
+  assert.strictEqual(sameCh.displayRange.perChannel[1].max, 3000);
 });
 
 /* 13. Calibration probe reads the TIFF header, not the pixel strips */
@@ -587,4 +611,101 @@ test('peek does not write a note, and migrateCalibration does not copy another i
   assert.strictEqual(JSON.parse(mapStore.sci_calibrations_v1)['key-a2'].umPerPixelX, 0.25);
 });
 
-console.log('\n14 audit-2.0.1 checks passed.');
+test('16-bit RGB uses each channel window even when the overall window is 0–65535', () => {
+  const pix = new Uint16Array([65535, 3000, 3000, 0, 0, 0]);
+  const tif = makeClassicTiff([{ width: 2, height: 1, bits: 16, spp: 3, data: pix }]);
+  const auto = TiffCore.decodeDisplayBytes(tif);
+  assert.strictEqual(auto.data[0], 255);
+  assert.strictEqual(auto.data[1], 255);
+  assert.strictEqual(auto.data[2], 255);
+  const crushed = TiffCore.decodeDisplayBytes(tif, { displayRange: { min: 0, max: 65535 } });
+  assert.strictEqual(crushed.data[0], 255);
+  assert.strictEqual(crushed.data[1], 12);
+  assert.strictEqual(crushed.data[2], 12);
+  const kept = TiffCore.decodeDisplayBytes(tif, {
+    displayRange: {
+      mode: 'auto', min: 0, max: 65535,
+      perChannel: auto.displayRange.perChannel
+    }
+  });
+  assert.strictEqual(kept.data[0], 255);
+  assert.strictEqual(kept.data[1], 255);
+  assert.strictEqual(kept.data[2], 255);
+});
+
+test('calibration header read skips an OME plane-count check and still returns µm/px', () => {
+  const xml = '<OME UUID="urn:uuid:test"><Pixels ID="Pixels:0" DimensionOrder="XYCZT" Type="uint16" SizeX="2" SizeY="2" SizeC="3" SizeZ="1" SizeT="1" PhysicalSizeX="0.2" PhysicalSizeXUnit="um" PhysicalSizeY="0.2" PhysicalSizeYUnit="um"><Channel ID="C:0" SamplesPerPixel="1"/><TiffData IFD="0" PlaneCount="3"/></Pixels></OME>';
+  const page = { width: 2, height: 2, description: xml, samplesPerPixel: 1, bitsPerSample: 16 };
+  assert.throws(() => globalThis.PaperFigTiffMeta.inspectDataset([page]), /Invalid OME plane count/);
+  const ds = globalThis.PaperFigTiffMeta.inspectDataset([page], { relaxPlaneCount: true });
+  assert.strictEqual(ds.series[0].physical.x, 0.2);
+  const decSrc = fs.readFileSync(path.join(clientDir, 'tiff-decoder.js'), 'utf8');
+  assert(/inspectDataset\(\[page\], \{ relaxPlaneCount: true \}\)/.test(decSrc));
+});
+
+test('clip overlays sit outside the mask, and inset bitmaps are not collected', () => {
+  const scienceSrc = fs.readFileSync(path.join(root, 'jsx', 'science.jsx'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(root, 'jsx', 'bitmap.jsx'), 'utf8');
+  const layer = { typename: 'Layer' };
+  const outer = { typename: 'GroupItem', clipped: true, parent: layer, pageItems: [] };
+  const inner = { typename: 'GroupItem', clipped: true, parent: outer, pageItems: [] };
+  const item = { typename: 'PlacedItem', parent: inner, move() {} };
+  const overlay = {
+    typename: 'GroupItem', parent: inner, movedTo: null, placement: null,
+    move(target, placement) { this.movedTo = target; this.placement = placement; this.parent = target.parent; },
+    zOrder() {}
+  };
+  const sandbox = {
+    ElementPlacement: { PLACEBEFORE: 1, PLACEAFTER: 2, PLACEATEND: 3 },
+    ZOrderMethod: { BRINGTOFRONT: 1 },
+    app: { activeDocument: {} }
+  };
+  vm.runInNewContext(scienceSrc, sandbox);
+  const nest = sandbox.sciBitmapNestOverlay(item, overlay);
+  assert.strictEqual(overlay.movedTo, outer);
+  assert.strictEqual(overlay.placement, sandbox.ElementPlacement.PLACEAFTER);
+  assert.strictEqual(nest.imageMoved, false);
+  assert.strictEqual(item.parent, inner);
+  const start = hostSrc.indexOf('function sciBitmapIsBitmap');
+  const end = hostSrc.indexOf('function sciBitmapFirstBitmap');
+  const collectBox = {};
+  vm.runInNewContext(hostSrc.slice(start, end) + '\nthis.collect=sciBitmapCollectBitmaps;\n', collectBox);
+  const main = { typename: 'PlacedItem', parent: null };
+  const insetImg = { typename: 'PlacedItem', parent: null };
+  const insetGroup = { typename: 'GroupItem', note: 'SCI_INSET_V1:{"parentKey":"a"}', parent: null, pageItems: [insetImg] };
+  const wrap = { typename: 'GroupItem', note: '', parent: layer, pageItems: [insetGroup, main] };
+  insetGroup.parent = wrap;
+  insetImg.parent = insetGroup;
+  main.parent = wrap;
+  const found = collectBox.collect([wrap], false, []);
+  assert.strictEqual(found.length, 1);
+  assert.strictEqual(found[0].item, main);
+  assert.strictEqual(collectBox.collect([insetImg], false, []).length, 0);
+});
+
+test('preview cache keeps displayRange, and calibration stamps the object key that was saved', () => {
+  const panelSrc = fs.readFileSync(path.join(clientDir, 'bitmap-panel.js'), 'utf8');
+  const sciSrc = fs.readFileSync(path.join(clientDir, 'scientific-panel.js'), 'utf8');
+  const hostSrc = fs.readFileSync(path.join(root, 'jsx', 'bitmap.jsx'), 'utf8');
+  const i18n = fs.readFileSync(path.join(clientDir, 'i18n.js'), 'utf8');
+  const log = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  const remember = panelSrc.slice(panelSrc.indexOf('function rememberPanelPreview'), panelSrc.indexOf('function invalidatePanelPreviewCache'));
+  const restore = panelSrc.slice(panelSrc.indexOf('function restorePanelPreviewCache'), panelSrc.indexOf('function suggestPanelProxyOutPath'));
+  assert(/displayRange: previewDisplayRange \|\| null/.test(remember));
+  assert(/previewDisplayRange = cached\.displayRange \|\| null/.test(restore));
+  assert(/function chooseBatchDisplayRange/.test(panelSrc));
+  assert(/batchRangeOwn/.test(panelSrc) && /batchRangeUnified/.test(panelSrc));
+  assert(!/自动统一范围/.test(i18n));
+  assert(!/Batch \(unified range\)/.test(i18n));
+  const head = log.slice(0, log.indexOf('## 2.0.0'));
+  assert(!/automatically applies a single unified/.test(head));
+  assert(!/自动采用整批统一/.test(head));
+  const stamp = hostSrc.slice(hostSrc.indexOf('function sciBitmapStampImageId'), hostSrc.indexOf('/* Scientific geometry'));
+  assert(/expectedKey/.test(stamp) && /mismatch: true/.test(stamp));
+  assert(/function stampCalibrationId/.test(sciSrc));
+  assert(/stampCalibrationId\(objectKey,rec\)/.test(sciSrc));
+  assert(/stampCalibrationId\(objectKey,cal\)/.test(sciSrc));
+  assert(/sciBitmapStampImageId\('\+JSON\.stringify\(String\(objectKey\)\)/.test(sciSrc));
+});
+
+console.log('\n18 audit-2.0.1 checks passed.');

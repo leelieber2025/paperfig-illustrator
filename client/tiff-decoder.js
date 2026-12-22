@@ -495,7 +495,7 @@
       var ds;
       var ser;
       if (!Meta || typeof Meta.inspectDataset !== 'function') { throw new Error('TIFF metadata parser unavailable'); }
-      ds = Meta.inspectDataset([page]);
+      ds = Meta.inspectDataset([page], { relaxPlaneCount: true });
       ser = ds.series && ds.series[0];
       return {
         kind: ds.kind,

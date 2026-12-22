@@ -153,7 +153,8 @@
     }
   }
 
-  function parseOme(xml, pageCount) {
+  function parseOme(xml, pageCount, opts) {
+    var relaxPlanes = !!(opts && opts.relaxPlaneCount);
     if (!/<(?:\w+:)?Pixels\b/.test(xml)) { return null; }
     var omeMatch = /<(?:\w+:)?OME\b([^>]*)>/.exec(xml);
     var rootUuid = omeMatch ? (parseAttrs(omeMatch[1]).UUID || '') : '';
@@ -233,6 +234,8 @@
         var count = ta.PlaneCount != null ? Number(ta.PlaneCount) : defaultCount;
         if (count === 0) { continue; }
         if (count < 1 || first + count > pageCount) {
+          /* Calibration reads one page header. Physical size does not need the plane map. */
+          if (relaxPlanes) { continue; }
           throw new Error('Invalid OME plane count');
         }
         for (var q = 0; q < count; q += 1) {
@@ -311,14 +314,14 @@
    * Inspect TIFF page infos (from tiff-wasm) and return a unified dataset descriptor.
    * pageInfos: array of { width, height, bitsPerSample, samplesPerPixel, sampleFormat, description, xResolution, yResolution, resolutionUnit, tags }
    */
-  function inspectDataset(pageInfos) {
+  function inspectDataset(pageInfos, opts) {
     if (!pageInfos || !pageInfos.length) { throw new Error('No TIFF planes'); }
     var first = pageInfos[0];
     var desc = fixUtf8Mojibake(first.description || '');
     var pageCount = pageInfos.length;
 
     /* 1. OME-TIFF */
-    var ome = parseOme(desc, pageCount);
+    var ome = parseOme(desc, pageCount, opts);
     if (ome) {
       return {
         kind: 'ome',
