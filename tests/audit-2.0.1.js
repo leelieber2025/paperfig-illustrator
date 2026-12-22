@@ -647,25 +647,70 @@ test('clip overlays sit outside the mask, and inset bitmaps are not collected', 
   const scienceSrc = fs.readFileSync(path.join(root, 'jsx', 'science.jsx'), 'utf8');
   const hostSrc = fs.readFileSync(path.join(root, 'jsx', 'bitmap.jsx'), 'utf8');
   const layer = { typename: 'Layer' };
-  const outer = { typename: 'GroupItem', clipped: true, parent: layer, pageItems: [] };
-  const inner = { typename: 'GroupItem', clipped: true, parent: outer, pageItems: [] };
-  const item = { typename: 'PlacedItem', parent: inner, move() {} };
-  const overlay = {
-    typename: 'GroupItem', parent: inner, movedTo: null, placement: null,
-    move(target, placement) { this.movedTo = target; this.placement = placement; this.parent = target.parent; },
+  function linkMove(node) {
+    node.move = function(target, placement) {
+      this.movedTo = target;
+      this.placement = placement;
+      this.parent = placement === 3 ? target : target.parent;
+    };
+    return node;
+  }
+  const outer = linkMove({ typename: 'GroupItem', clipped: true, parent: layer, pageItems: [] });
+  const inner = linkMove({ typename: 'GroupItem', clipped: true, parent: outer, pageItems: [] });
+  outer.pageItems.push(inner);
+  const item = linkMove({ typename: 'PlacedItem', parent: inner });
+  inner.pageItems.push(item);
+  const overlay = linkMove({
+    typename: 'GroupItem', parent: inner, note: 'SCI_FIGLABEL_V1:{"imageId":"imgA","objectKey":"k1"}',
     zOrder() {}
-  };
+  });
+  let wrapper = null;
   const sandbox = {
     ElementPlacement: { PLACEBEFORE: 1, PLACEAFTER: 2, PLACEATEND: 3 },
     ZOrderMethod: { BRINGTOFRONT: 1 },
-    app: { activeDocument: {} }
+    sciBitmapJSON: (v) => JSON.stringify(v),
+    app: { activeDocument: { groupItems: { add() {
+      wrapper = linkMove({ typename: 'GroupItem', name: '', parent: null, pageItems: [], removed: false, remove() { this.removed = true; } });
+      return wrapper;
+    } } } }
   };
   vm.runInNewContext(scienceSrc, sandbox);
   const nest = sandbox.sciBitmapNestOverlay(item, overlay);
+  assert.strictEqual(wrapper.name, 'SCI image');
+  assert.strictEqual(outer.parent, wrapper);
   assert.strictEqual(overlay.movedTo, outer);
   assert.strictEqual(overlay.placement, sandbox.ElementPlacement.PLACEAFTER);
+  assert.strictEqual(overlay.parent, wrapper);
   assert.strictEqual(nest.imageMoved, false);
+  assert.strictEqual(nest.clipWrapped, true);
   assert.strictEqual(item.parent, inner);
+  const origLabel = { typename: 'GroupItem', note: 'SCI_FIGLABEL_V1:{"imageId":"imgA","objectKey":"k1"}', pageItems: [] };
+  const origImage = { typename: 'PlacedItem', pageItems: undefined };
+  const origClip = { typename: 'GroupItem', clipped: true, note: '', pageItems: [origImage] };
+  const origWrap = { typename: 'GroupItem', note: '', pageItems: [origClip, origLabel], parent: layer };
+  origImage.parent = origClip;
+  origClip.parent = origWrap;
+  origLabel.parent = origWrap;
+  const copyImage = { typename: 'PlacedItem' };
+  const copyClip = { typename: 'GroupItem', clipped: true, note: '', pageItems: [copyImage] };
+  const copyLabel = { typename: 'GroupItem', note: 'SCI_FIGLABEL_V1:{"imageId":"imgA","objectKey":"k1"}', pageItems: [] };
+  const insetImage = { typename: 'PlacedItem' };
+  const copyInset = { typename: 'GroupItem', note: 'SCI_INSET_V1:{"imageId":"imgA"}', pageItems: [insetImage] };
+  const copyWrap = { typename: 'GroupItem', note: '', pageItems: [copyClip, copyLabel, copyInset], parent: layer };
+  copyImage.parent = copyClip;
+  copyClip.parent = copyWrap;
+  copyLabel.parent = copyWrap;
+  insetImage.parent = copyInset;
+  copyInset.parent = copyWrap;
+  assert.strictEqual(sandbox.sciBitmapOverlayBelongsToOther(copyLabel, origImage), true);
+  assert.strictEqual(sandbox.sciBitmapOverlayBelongsToOther(origLabel, origImage), false);
+  sandbox.sciBitmapRetagOwnedOverlays(copyImage, 'imgA', 'imgCopy');
+  assert(/"imageId":"imgCopy"/.test(copyLabel.note));
+  assert(/"imageId":"imgCopy"/.test(copyInset.note));
+  assert(/"imageId":"imgA"/.test(origLabel.note));
+  sandbox.sciBitmapUnnestOverlay(item, nest);
+  assert.strictEqual(outer.parent, layer);
+  assert.strictEqual(wrapper.removed, true);
   const start = hostSrc.indexOf('function sciBitmapIsBitmap');
   const end = hostSrc.indexOf('function sciBitmapFirstBitmap');
   const collectBox = {};
@@ -706,6 +751,39 @@ test('preview cache keeps displayRange, and calibration stamps the object key th
   assert(/stampCalibrationId\(objectKey,rec\)/.test(sciSrc));
   assert(/stampCalibrationId\(objectKey,cal\)/.test(sciSrc));
   assert(/sciBitmapStampImageId\('\+JSON\.stringify\(String\(objectKey\)\)/.test(sciSrc));
+  assert(/item\.imageId=String\(imageId\)/.test(sciSrc));
+  assert(/clearedMark\(stored\)/.test(sciSrc));
+  const clearSrc = sciSrc.slice(sciSrc.indexOf('function clearCalibration()'), sciSrc.indexOf('function readBarStyleFromUi'));
+  assert(/slot\.objectKey===objectKey/.test(clearSrc));
+  const migSrc = sciSrc.slice(sciSrc.indexOf('function migrateCalibration'), sciSrc.indexOf('function clearCalibrationUiFields'));
+  const mapStore = { sci_calibrations_v1: JSON.stringify({
+    'key-a': { umPerPixelX: 0.25, objectKey: 'key-a', imageId: 'img-a' },
+    'id:img-a': { umPerPixelX: 0.25, objectKey: 'key-a', imageId: 'img-a' },
+    'id:img-b': { umPerPixelX: 0.1, objectKey: 'key-b', imageId: 'img-b' }
+  }) };
+  const cleared = new Function('map', 'storeStrict', `
+    var CAL='sci_calibrations_v1';
+    var calUiKey='', points=[];
+    function clearedMark(rec){return !!(rec&&rec.cleared===true);}
+    function cloneCal(rec){return JSON.parse(JSON.stringify(rec));}
+    function store(key,v){storeStrict(key,v);}
+    function key(){return 'key-a';}
+    function currentImageId(){return '';}
+    function t(k){return k;}
+    function clearCalibrationUiFields(){}
+    function updateCalibrationStatus(){}
+    function error(e){throw e;}
+    var a={notice:function(){}};
+    ${migSrc}
+    ${clearSrc}
+    clearCalibration();
+    var moved=migrateCalibration('key-a','key-a2','img-a');
+    return {saved:map(CAL), moved:moved};
+  `)(function(key){ return JSON.parse(mapStore[key] || '{}'); }, function(key, v){ mapStore[key] = JSON.stringify(v); });
+  assert.strictEqual(cleared.saved['key-a'].cleared, true);
+  assert.strictEqual(cleared.saved['id:img-a'].cleared, true);
+  assert.strictEqual(cleared.saved['id:img-b'].umPerPixelX, 0.1);
+  assert.strictEqual(cleared.moved, null);
 });
 
 console.log('\n18 audit-2.0.1 checks passed.');

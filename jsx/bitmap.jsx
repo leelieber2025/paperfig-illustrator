@@ -1533,6 +1533,18 @@ function sciBitmapRetagOneOverlay(g, oldId, newId) {
         }
     } catch (ignoreSib) {}
 }
+function sciBitmapRetagOwnedOverlays(item, oldId, newId) {
+    var p, guard = 0;
+    if (!item || !oldId || !newId || oldId === newId) { return; }
+    try { p = item.parent; } catch (ignore) { return; }
+    while (p && p.typename === "GroupItem" && guard < 32) {
+        /* Stop before a group that also holds another figure. */
+        if (sciBitmapGroupContainsOtherBitmap(p, item)) { break; }
+        sciBitmapRetagSiblingOverlay(p, oldId, newId);
+        try { p = p.parent; } catch (ignoreP) { break; }
+        guard += 1;
+    }
+}
 function sciBitmapRetagSiblingOverlay(parentGroup, oldId, newId) {
     var items, i;
     if (!parentGroup || parentGroup.typename !== "GroupItem") { return; }
@@ -1567,7 +1579,7 @@ function sciBitmapEnsureImageId(item) {
             /* Duplicated item: Illustrator copied item.note onto a new uuid. Mint a fresh ID. */
             newId = "img_" + (new Date().getTime()) + "_" + Math.floor(Math.random() * 1000000);
             sciBitmapWriteImageIdTag(item, newId, curUuid);
-            try { sciBitmapRetagSiblingOverlay(item.parent, tag.id, newId); } catch (ignoreRetag) {}
+            try { sciBitmapRetagOwnedOverlays(item, tag.id, newId); } catch (ignoreRetag) {}
             return newId;
         }
         if (curUuid && !tag.uuid) {
@@ -1587,15 +1599,26 @@ function sciBitmapTransferImageId(oldItem, newItem) {
     sciBitmapWriteImageIdTag(newItem, id, newUuid);
     return id;
 }
+function sciBitmapGroupNote(group) {
+    try { return String(group && group.note || ""); } catch (ignore) { return ""; }
+}
 function sciBitmapGroupContainsOtherBitmap(group, item) {
-    var items, i, ch;
-    if (!group || group.typename !== "GroupItem") { return false; }
+    return sciBitmapGroupHasOtherBitmap(group, item, 0);
+}
+function sciBitmapGroupHasOtherBitmap(group, item, depth) {
+    var items, i, ch, note;
+    if (!group || group.typename !== "GroupItem" || depth > 32) { return false; }
     try { items = group.pageItems; } catch (ignore) { return false; }
     if (!items) { return false; }
     for (i = 0; i < items.length; i += 1) {
         ch = items[i];
         if (!ch || ch === item) { continue; }
         if (ch.typename === "PlacedItem" || ch.typename === "RasterItem") { return true; }
+        if (ch.typename !== "GroupItem") { continue; }
+        note = sciBitmapGroupNote(ch);
+        /* The inset's own placed image is this figure's overlay, not another figure. */
+        if (note.indexOf("SCI_INSET_V1:") === 0) { continue; }
+        if (sciBitmapGroupHasOtherBitmap(ch, item, depth + 1)) { return true; }
     }
     return false;
 }
@@ -1635,15 +1658,35 @@ function sciBitmapOutermostClipGroup(item) {
     return clip;
 }
 function sciBitmapNestOverlay(item, overlay) {
-    var originalParent = null, wrapper = null, imageMoved = false, clip = null;
+    var originalParent = null, wrapper = null, imageMoved = false, clip = null, clipParent = null, clipMoved = false;
     if (!item || !overlay) { return { originalParent: null, wrapper: null, imageMoved: false }; }
     try { originalParent = item.parent; } catch (ignoreP) {}
     /* A clipping mask hides anything placed beside the image inside that group. */
     clip = sciBitmapOutermostClipGroup(item);
     if (clip && overlay.move) {
-        try { overlay.move(clip, ElementPlacement.PLACEAFTER); } catch (ignoreClip) {}
+        try { clipParent = clip.parent; } catch (ignoreCP) { clipParent = null; }
+        if (clipParent && clipParent.typename === "Layer" && clip.move) {
+            try {
+                wrapper = app.activeDocument.groupItems.add();
+                wrapper.name = "SCI image";
+                if (wrapper.move) { wrapper.move(clip, ElementPlacement.PLACEBEFORE); }
+                clip.move(wrapper, ElementPlacement.PLACEATEND);
+                clipMoved = true;
+                overlay.move(clip, ElementPlacement.PLACEAFTER);
+            } catch (ignoreWrap) {
+                if (clipMoved && wrapper && clip.move) {
+                    try { clip.move(wrapper, ElementPlacement.PLACEBEFORE); } catch (ignoreBack) {}
+                }
+                if (wrapper) { try { wrapper.remove(); } catch (ignoreRm) {} }
+                wrapper = null;
+                clipMoved = false;
+                try { overlay.move(clip, ElementPlacement.PLACEAFTER); } catch (ignoreClip) {}
+            }
+        } else {
+            try { overlay.move(clip, ElementPlacement.PLACEAFTER); } catch (ignoreClip) {}
+        }
         try { if (overlay.zOrder) { overlay.zOrder(ZOrderMethod.BRINGTOFRONT); } } catch (ignoreZ) {}
-        return { originalParent: originalParent, wrapper: null, imageMoved: false };
+        return { originalParent: originalParent, wrapper: wrapper, imageMoved: false, clip: clip, clipWrapped: !!(wrapper && clipMoved) };
     }
     if (originalParent && originalParent.typename === "Layer" && item.move && overlay.move) {
         try {
@@ -1663,7 +1706,13 @@ function sciBitmapNestOverlay(item, overlay) {
     return { originalParent: originalParent, wrapper: wrapper, imageMoved: imageMoved };
 }
 function sciBitmapUnnestOverlay(item, nest) {
-    if (!nest || !nest.imageMoved || !item) { return; }
+    if (!nest) { return; }
+    if (nest.clipWrapped && nest.wrapper && nest.clip && nest.clip.move) {
+        try { nest.clip.move(nest.wrapper, ElementPlacement.PLACEBEFORE); } catch (ignoreMv) {}
+        try { nest.wrapper.remove(); } catch (ignoreRm) {}
+        return;
+    }
+    if (!nest.imageMoved || !item) { return; }
     try {
         if (nest.wrapper && item.move) { item.move(nest.wrapper, ElementPlacement.PLACEBEFORE); }
     } catch (ignoreMv) {}
